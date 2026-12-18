@@ -87,6 +87,8 @@ pub(crate) struct Svg {
     options: usvg::Options<'static>,
     /// Frame-sized scratch surface, cleared before every document.
     pixmap: Option<sk::Pixmap>,
+    /// Blurred copy of the last render, when a blur was requested.
+    blurred: Vec<u8>,
 }
 
 impl Svg {
@@ -99,11 +101,14 @@ impl Svg {
         Self {
             options,
             pixmap: None,
+            blurred: Vec::new(),
         }
     }
 
     /// Rasterise `markup` into a `width` x `height` surface with `transform` as the root
-    /// transform (design space to pixels). Returns premultiplied sRGB RGBA8.
+    /// transform (design space to pixels). Returns premultiplied sRGB RGBA8. When `blur`
+    /// is set (sigma in device px) the raster is blurred with the fast native pass after
+    /// rendering, in place of an SVG filter (see `blur_rgba8`).
     pub(crate) fn render(
         &mut self,
         markup: &str,
@@ -111,6 +116,7 @@ impl Svg {
         width: u32,
         height: u32,
         grain: Option<&Value>,
+        blur: Option<f32>,
     ) -> Result<&[u8]> {
         let tree = usvg::Tree::from_str(markup, &self.options)
             .map_err(|e| anyhow::anyhow!("Invalid SVG document: {e}"))?;
@@ -123,8 +129,312 @@ impl Svg {
         if let Some(grain) = grain {
             overlay_grain(pixmap, grain);
         }
+        if let Some(sigma) = blur.filter(|s| *s > 0.) {
+            let source = self.pixmap.as_ref().unwrap();
+            self.blurred = blur_rgba8(source.data(), width, height, sigma);
+            return Ok(&self.blurred);
+        }
         Ok(self.pixmap.as_ref().unwrap().data())
     }
+}
+
+/// Fast Gaussian blur of a premultiplied RGBA8 surface, for whole-document blur where
+/// resvg's `feGaussianBlur` costs seconds per frame. Work is bounded by surface size,
+/// independent of sigma: large sigmas blur at a reduced resolution (the bloom pass uses
+/// the same idea), and every resolution runs three sliding box passes whose widths are
+/// chosen to match the requested variance, which approximates a Gaussian well within
+/// the tolerance the cross-backend blur checks already allow. Pixels outside the
+/// surface are transparent. A sigma below 0.4 device px is under a texel and reads as
+/// no blur. Returns an owned premultiplied copy with each colour channel clamped to
+/// alpha.
+pub(crate) fn blur_rgba8(data: &[u8], width: u32, height: u32, sigma: f32) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    if !(sigma >= 0.4) || w == 0 || h == 0 {
+        return data.to_vec();
+    }
+    // Blur at reduced resolution for anything above a texel: a full-resolution
+    // box pass costs tens of milliseconds at 1080p even for sigma 2, while the
+    // reduced pass is sized by the surface, not the sigma. The reduced sigma
+    // is variance-compensated: the downscale box (variance 1/12 in reduced
+    // units) and the bilinear tent (1/6) contribute blur of their own, so the
+    // box passes only supply the remainder of the requested variance.
+    let factor = if sigma < 1.2 {
+        1
+    } else {
+        ((sigma / 1.5).ceil() as usize).clamp(2, 8)
+    };
+    if factor == 1 {
+        return box_gaussian(data, w, h, sigma);
+    }
+    let reduced = ((sigma * sigma) / (factor * factor) as f32 - 0.25)
+        .max(0.01)
+        .sqrt();
+    let (sw, sh) = (w.div_ceil(factor), h.div_ceil(factor));
+    let mut small = vec![0u8; sw * sh * 4];
+    for y in 0..sh {
+        for x in 0..sw {
+            let mut acc = [0f32; 4];
+            let mut count = 0f32;
+            for dy in 0..factor {
+                let sy = y * factor + dy;
+                if sy >= h {
+                    break;
+                }
+                for dx in 0..factor {
+                    let sx = x * factor + dx;
+                    if sx >= w {
+                        break;
+                    }
+                    let i = (sy * w + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += data[i + c] as f32;
+                    }
+                    count += 1.;
+                }
+            }
+            let o = (y * sw + x) * 4;
+            for c in 0..4 {
+                small[o + c] = (acc[c] / count + 0.5) as u8;
+            }
+        }
+    }
+    let small = gaussian_exact(&small, sw, sh, reduced);
+    // Bilinear upsample back to full size, in premultiplied space. Per-axis
+    // sample tables are built once: recomputing the coordinate division and
+    // clamp for every texel costs more than the interpolation itself.
+    let axis = |n: usize, sn: usize| -> Vec<(usize, usize, f32)> {
+        (0..n)
+            .map(|i| {
+                let g = (i as f32 + 0.5) / factor as f32 - 0.5;
+                let base = g.floor();
+                let lo = (base as i64).clamp(0, sn as i64 - 1) as usize;
+                let hi = (base as i64 + 1).clamp(0, sn as i64 - 1) as usize;
+                (lo, hi, g - base)
+            })
+            .collect()
+    };
+    let xs = axis(w, sw);
+    let ys = axis(h, sh);
+    let sample = |xx: usize, yy: usize| -> [f32; 4] {
+        let i = (yy * sw + xx) * 4;
+        [0, 1, 2, 3].map(|c| small[i + c] as f32)
+    };
+    let mut out = vec![0u8; w * h * 4];
+    for (y, &(y0, y1, fy)) in ys.iter().enumerate() {
+        for (x, &(x0, x1, fx)) in xs.iter().enumerate() {
+            let top = zip(sample(x0, y0), sample(x1, y0), fx);
+            let bot = zip(sample(x0, y1), sample(x1, y1), fx);
+            let v = zip(top, bot, fy);
+            let o = (y * w + x) * 4;
+            let a = (v[3] + 0.5) as u8;
+            out[o + 3] = a;
+            for c in 0..3 {
+                out[o + c] = ((v[c] + 0.5) as u8).min(a);
+            }
+        }
+    }
+    out
+}
+
+/// Separable exact Gaussian at reduced resolution, where the kernel is a
+/// handful of taps and cost is trivial. Kernel shape matters at reduced
+/// resolution: three box passes there leave a platykurtic kernel whose thin
+/// strokes dissolve far more than a true Gaussian of the same variance (and
+/// than resvg's five-box filter), while the exact kernel at the compensated
+/// reduced sigma tracks the requested Gaussian closely. Premultiplied 8-bit
+/// intermediates, transparent outside, as in blurred_leaf.
+fn gaussian_exact(data: &[u8], w: usize, h: usize, sigma: f32) -> Vec<u8> {
+    if w == 0 || h == 0 || !(sigma > 0.) {
+        return data.to_vec();
+    }
+    let radius = (3. * sigma).ceil() as i64;
+    let kernel = crate::native::gaussian_kernel(radius, sigma);
+    let mut mid = vec![0u8; w * h * 4];
+    // Horizontal.
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut acc = [0f32; 4];
+            for (j, weight) in kernel.iter().enumerate() {
+                let sx = x as i64 + j as i64 - radius;
+                if sx < 0 || sx >= w as i64 {
+                    continue;
+                }
+                let i = (row + sx as usize) * 4;
+                for c in 0..4 {
+                    acc[c] += weight * data[i + c] as f32;
+                }
+            }
+            let o = (row + x) * 4;
+            for c in 0..4 {
+                mid[o + c] = (acc[c] + 0.5) as u8;
+            }
+        }
+    }
+    // Vertical, into the output with the premultiplied clamp.
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0f32; 4];
+            for (j, weight) in kernel.iter().enumerate() {
+                let sy = y as i64 + j as i64 - radius;
+                if sy < 0 || sy >= h as i64 {
+                    continue;
+                }
+                let i = (sy as usize * w + x) * 4;
+                for c in 0..4 {
+                    acc[c] += weight * mid[i + c] as f32;
+                }
+            }
+            let o = (y * w + x) * 4;
+            let a = (acc[3] + 0.5) as u8;
+            out[o + 3] = a;
+            for c in 0..3 {
+                out[o + c] = ((acc[c] + 0.5) as u8).min(a);
+            }
+        }
+    }
+    out
+}
+
+fn zip(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Three box passes (horizontal then vertical each) approximating a Gaussian of the
+/// given sigma, by the usual variance matching: box widths are picked so the summed
+/// variance of the three boxes equals sigma squared. Sliding sums keep each pass
+/// linear in surface size regardless of box width.
+fn box_gaussian(data: &[u8], w: usize, h: usize, sigma: f32) -> Vec<u8> {
+    // 8-bit intermediates, as in blurred_leaf: each pass rounds to bytes, which
+    // keeps a full-frame blur at a few megabytes of traffic instead of tens.
+    // Sliding sums are integer (a window of u8 sums fits u32 with room to spare)
+    // and rounding is a truncating cast, not a libm round() per channel: at
+    // 1080p those calls alone cost more than the rest of the pass together.
+    if w == 0 || h == 0 {
+        return data.to_vec();
+    }
+    let boxes = box_widths(sigma);
+    let mut cur: Vec<u8> = data.to_vec();
+    let mut tmp = vec![0u8; cur.len()];
+    for radius in boxes {
+        if radius == 0 {
+            continue; // a width-1 box is the identity in both directions
+        }
+        let r = radius as usize;
+        let inv = 1.0 / (2 * radius + 1) as f32;
+        let avg = |acc: u32| (acc as f32 * inv + 0.5) as u8;
+        // Horizontal.
+        for y in 0..h {
+            let row = y * w * 4;
+            let src = &cur[row..row + w * 4];
+            let mut acc = [0u32; 4];
+            for px in src.chunks_exact(4).take((r + 1).min(w)) {
+                for c in 0..4 {
+                    acc[c] += px[c] as u32;
+                }
+            }
+            let mut dst = tmp[row..row + w * 4].chunks_exact_mut(4);
+            for (x, out) in dst.by_ref().enumerate() {
+                out.copy_from_slice(&acc.map(avg));
+                let leave = x.wrapping_sub(r);
+                if leave < x {
+                    let p = &src[leave * 4..leave * 4 + 4];
+                    for c in 0..4 {
+                        acc[c] -= p[c] as u32;
+                    }
+                }
+                let enter = x + r + 1;
+                if enter < w {
+                    let p = &src[enter * 4..enter * 4 + 4];
+                    for c in 0..4 {
+                        acc[c] += p[c] as u32;
+                    }
+                }
+            }
+        }
+        // Vertical, row-major with one accumulator per column: a column-at-a-time
+        // walk strides through cache lines and costs ten times the horizontal pass.
+        // The accumulator row stays cache-resident while the three row streams
+        // (leaving, entering, output) run sequentially.
+        {
+            let mut acc = vec![0u32; w * 4];
+            for y in 0..=(r.min(h.saturating_sub(1))) {
+                let row = y * w * 4;
+                for (a, px) in acc
+                    .chunks_exact_mut(4)
+                    .zip(tmp[row..row + w * 4].chunks_exact(4))
+                {
+                    for c in 0..4 {
+                        a[c] += px[c] as u32;
+                    }
+                }
+            }
+            for y in 0..h {
+                let row = y * w * 4;
+                for (out, a) in cur[row..row + w * 4]
+                    .chunks_exact_mut(4)
+                    .zip(acc.chunks_exact(4))
+                {
+                    out.copy_from_slice(&std::array::from_fn::<u8, 4, _>(|i| avg(a[i])));
+                }
+                if y >= r {
+                    let lrow = (y - r) * w * 4;
+                    for (a, px) in acc
+                        .chunks_exact_mut(4)
+                        .zip(tmp[lrow..lrow + w * 4].chunks_exact(4))
+                    {
+                        for c in 0..4 {
+                            a[c] -= px[c] as u32;
+                        }
+                    }
+                }
+                let enter = y + r + 1;
+                if enter < h {
+                    let erow = enter * w * 4;
+                    for (a, px) in acc
+                        .chunks_exact_mut(4)
+                        .zip(tmp[erow..erow + w * 4].chunks_exact(4))
+                    {
+                        for c in 0..4 {
+                            a[c] += px[c] as u32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Per-pass rounding can lift a colour channel a level above alpha; clamp back
+    // to keep premultiplied pixels valid.
+    for i in (0..cur.len()).step_by(4) {
+        let a = cur[i + 3];
+        for c in 0..3 {
+            cur[i + c] = cur[i + c].min(a);
+        }
+    }
+    cur
+}
+
+/// Box widths (odd, at least 1) for the three passes approximating `sigma`: the first
+/// `m` boxes take the smaller width, the rest the next odd width up.
+fn box_widths(sigma: f32) -> [i64; 3] {
+    let s2 = (sigma as f64) * (sigma as f64);
+    let ideal = (12. * s2 / 3. + 1.).sqrt();
+    let mut wl = ideal.floor() as i64;
+    if wl % 2 == 0 {
+        wl -= 1;
+    }
+    wl = wl.max(1);
+    let wu = wl + 2;
+    // Variance of a box of width w (discrete, centred) is (w*w - 1) / 12.
+    let m = ((12. * s2 - 3. * (wl * wl) as f64 - 12. * wl as f64 - 9.) / (-4. * wl as f64 - 4.))
+        .round()
+        .clamp(0., 3.) as usize;
+    let mut widths = [wu; 3];
+    for slot in widths.iter_mut().take(m) {
+        *slot = wl;
+    }
+    widths.map(|w| (w - 1) / 2)
 }
 
 /// Film grain: a small noise canvas, scaled up without smoothing and blended with the
@@ -211,4 +521,96 @@ pub(crate) fn render_file(svg: &str, manifest: &str, out: &str) -> Result<()> {
     );
     pixmap.save_png(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px(data: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    }
+
+    #[test]
+    fn blur_tiny_sigma_is_identity_and_flat_field_is_preserved() {
+        let (w, h) = (32usize, 24usize);
+        let flat: Vec<u8> = (0..w * h).flat_map(|_| [90u8, 140, 200, 255]).collect();
+        assert_eq!(blur_rgba8(&flat, w as u32, h as u32, 0.2), flat);
+        // Interior of a flat opaque field stays put under a real blur; edges darken
+        // toward the transparent outside.
+        let out = blur_rgba8(&flat, w as u32, h as u32, 3.);
+        assert_eq!(px(&out, w, 16, 12), [90, 140, 200, 255]);
+        assert!(px(&out, w, 0, 0)[3] < 255);
+    }
+
+    #[test]
+    fn blur_spreads_an_impulse_with_about_the_requested_variance() {
+        let (w, h) = (161usize, 65usize);
+        let mut data = vec![0u8; w * h * 4];
+        // A 21x21 block rather than a lone texel: a lone texel blurred at sigma 10
+        // peaks below half a level and rounds away entirely at 8 bits, and a block
+        // smaller than the downscale factor quantises its centroid to the texel
+        // grid. This block is centred at x=70, y=32 (its own variance is added
+        // to the expected spread below).
+        let mut mass = 0f64;
+        for y in 22..43 {
+            for x in 60..81 {
+                data[(y * w + x) * 4 + 3] = 255;
+                mass += 255.;
+            }
+        }
+        for sigma in [1.5f32, 4., 10.] {
+            let out = blur_rgba8(&data, w as u32, h as u32, sigma);
+            let mut total = 0f64;
+            let mut mean = 0f64;
+            let mut var = 0f64;
+            for y in 0..h {
+                for x in 0..w {
+                    let a = px(&out, w, x, y)[3] as f64;
+                    total += a;
+                    mean += a * x as f64;
+                    var += a * (x as f64 - 70.).powi(2);
+                }
+            }
+            mean /= total;
+            var /= total;
+            let sd = var.sqrt();
+            assert!((mean - 70.).abs() < 0.5, "sigma {sigma}: mean {mean}");
+            // Expected spread is the blur variance plus the block's own variance
+            // ((21^2 - 1) / 12 for a uniform 21-wide block).
+            let expected = ((sigma as f64).powi(2) + 440. / 12.).sqrt();
+            assert!(
+                (sd - expected).abs() < 0.15 * expected + 0.2,
+                "sigma {sigma}: spread {sd}, expected {expected}"
+            );
+            // Per-texel 8-bit rounding drops the sub-half tail, so conservation
+            // is loose; real surfaces sit far above that floor.
+            assert!(
+                (total - mass).abs() < 0.10 * mass,
+                "sigma {sigma}: alpha conserved {total} of {mass}"
+            );
+        }
+    }
+
+    #[test]
+    fn blur_keeps_premultiplied_invariant() {
+        let (w, h) = (24usize, 18usize);
+        let mut data = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                data[i] = 200;
+                data[i + 1] = 100;
+                data[i + 2] = 50;
+                data[i + 3] = 200;
+            }
+        }
+        for sigma in [0.5f32, 3., 20., 128.] {
+            let out = blur_rgba8(&data, w as u32, h as u32, sigma);
+            for p in out.chunks_exact(4) {
+                assert!(p[..3].iter().all(|c| *c <= p[3]), "sigma {sigma}: {p:?}");
+            }
+        }
+    }
 }

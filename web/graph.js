@@ -104,8 +104,8 @@ export class GraphRenderer {
       if (n.effect) throw Error(`Unsupported portable effect: ${n.effect}`);
       if (n.blend != null && !blendLeafTypes.has(n.type))
         throw Error(`blend applies to rect, circle, path, text, image and video leaves only; a ${n.type} node cannot set it`);
-      if (n.blur != null && !["rect", "circle", "path"].includes(n.type))
-        throw Error(`blur applies to rect, circle and path leaves only; a ${n.type} node cannot set it`);
+      if (n.blur != null && !["rect", "circle", "path", "svg"].includes(n.type))
+        throw Error(`blur applies to rect, circle, path and svg leaves only; a ${n.type} node cannot set it`);
       if (n.shadow != null && !["rect", "circle", "path"].includes(n.type))
         throw Error(`shadow applies to rect, circle and path leaves only; a ${n.type} node cannot set it`);
       if (n.clipFeather != null && n.clip == null)

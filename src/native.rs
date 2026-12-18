@@ -463,7 +463,7 @@ fn blurred_leaf(
 /// Normalized Gaussian weights for offsets -radius..=radius at device sigma.
 /// f64 keeps the exponent finite for a sigma that underflows f32 when squared.
 /// Such a sigma collapses to a delta kernel instead of a NaN one.
-fn gaussian_kernel(radius: i64, sigma: f32) -> Vec<f32> {
+pub(crate) fn gaussian_kernel(radius: i64, sigma: f32) -> Vec<f32> {
     if sigma <= 0. {
         return vec![1.];
     }
@@ -1589,8 +1589,8 @@ impl Renderer {
         if !n["blend"].is_null() && !leaf {
             bail!("blend applies to rect, circle, path, text, image and video leaves only; a {kind} node cannot set it");
         }
-        if !n["blur"].is_null() && !matches!(kind, "rect" | "circle" | "path") {
-            bail!("blur applies to rect, circle and path leaves only; a {kind} node cannot set it");
+        if !n["blur"].is_null() && !matches!(kind, "rect" | "circle" | "path" | "svg") {
+            bail!("blur applies to rect, circle, path and svg leaves only; a {kind} node cannot set it");
         }
         if !n["shadow"].is_null() && !matches!(kind, "rect" | "circle" | "path") {
             bail!("shadow applies to rect, circle and path leaves only; a {kind} node cannot set it");
@@ -1620,7 +1620,12 @@ impl Renderer {
                     transform.tx,
                     transform.ty,
                 );
-                let pixels = self.svg.render(markup, ts, width, height, n.get("grain"))?;
+                // The svg leaf blur runs on the rasterised document in device px, so
+                // scale the design sigma by the transform stretch, as per-leaf blur does.
+                let svg_blur = blur.map(|s| s * max_scale(transform));
+                let pixels = self
+                    .svg
+                    .render(markup, ts, width, height, n.get("grain"), svg_blur)?;
                 self.prof.add("svg-render", t_svg);
                 let t_composite = Instant::now();
                 self.gpu.composite(
@@ -2675,6 +2680,17 @@ pub fn server(bundle: &str, manifest: &str) -> Result<()> {
         let ss = request["ss"].as_u64().unwrap_or(1) as u32;
         let fps = request["fps"].as_f64().unwrap_or(30.);
         let shutter = request["shutter"].as_f64().unwrap_or(0.5);
+        // The output frame index, when the caller supplies one, so frame-keyed
+        // effects (grain) follow the rendered frame rather than being re-derived
+        // from the timestamp at some assumed rate. Absent means derive from time.
+        let frame_arg = match request.get("frame") {
+            Some(Value::Number(n)) => match n.as_i64() {
+                Some(f) if f >= 0 => f.to_string(),
+                _ => bail!("Invalid frame index"),
+            },
+            Some(_) => bail!("Invalid frame index"),
+            None => "undefined".to_owned(),
+        };
         if mb == 0
             || mb > 32
             || !fps.is_finite()
@@ -2695,7 +2711,7 @@ pub fn server(bundle: &str, manifest: &str) -> Result<()> {
                 })
             .clamp(0., (total - 1e-6).max(0.));
             *deadline.lock().unwrap() = Instant::now() + Duration::from_secs(5);
-            let script = format!("JSON.stringify(__graph({t}, {fps}))");
+            let script = format!("JSON.stringify(__graph({t}, {fps}, {frame_arg}))");
             let t_js = Instant::now();
             let json = context.with(|ctx| ctx.eval::<String, _>(script))?;
             renderer.prof.add("js-frame", t_js);

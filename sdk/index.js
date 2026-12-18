@@ -119,12 +119,23 @@ export function defineFilm(film) {
   });
   return { apiVersion: API_VERSION, ...film, scenes, duration: cursor };
 }
-export function frameGraph(film, t, fps = 30) {
+export function frameGraph(film, t, fps = 30, frameIndex) {
+  // The output frame index keys frame grain and is offered to scenes as
+  // ctx.frame. Callers that know it (the renderers, from the export loop) pass
+  // it; otherwise it is derived from the timestamp, which is exact only when
+  // t lands on a frame boundary at the given fps.
+  if (
+    frameIndex !== undefined &&
+    (!Number.isInteger(frameIndex) || frameIndex < 0)
+  )
+    throw Error("Invalid frame index");
+  const frame =
+    frameIndex === undefined ? Math.floor(t * fps + 1e-9) : frameIndex;
   return {
     background: film.background || "#000000",
     // Grain is keyed by the output frame, not evaluation order or wall clock.
     // At 30 fps, frame 0 is time 0 and frame 1 is time 1/30.
-    grain: film.grain ? { ...film.grain, frame: Math.floor(t * fps + 1e-9) } : undefined,
+    grain: film.grain ? { ...film.grain, frame } : undefined,
     // Frame stage order is bloom first, then frame post, then grain. Defaults
     // are filled here so both backends receive complete parameters.
     bloom: film.bloom !== undefined ? validateBloom(film.bloom) : undefined,
@@ -137,6 +148,7 @@ export function frameGraph(film, t, fps = 30) {
         children: [
           s.frame(t - s.start, {
             time: t,
+            frame,
             scene: s,
             random: rng((film.seed || 0) + Math.round(t * 1e6)),
           }),
