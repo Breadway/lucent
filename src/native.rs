@@ -311,7 +311,16 @@ fn backdrop_params(n: &Value) -> Result<Option<BackdropParams>> {
             }
             let num = |key: &str| obj.get(key).and_then(Value::as_f64);
             let (sigma, x, y, width, height) = (num("sigma"), num("x"), num("y"), num("width"), num("height"));
-            let radius = num("radius").unwrap_or(0.);
+            // Radius defaults to 0 only when absent (or null, the absent
+            // convention for optional props here); a present non-number such
+            // as a string is rejected, never coerced.
+            let radius = match obj.get("radius") {
+                None | Some(Value::Null) => 0.,
+                Some(value) => match value.as_f64() {
+                    Some(r) => r,
+                    None => bail!("Invalid backdropBlur parameters"),
+                },
+            };
             let ok = |v: Option<f64>, lo: f64, hi: f64, exclusive_lo: bool| match v {
                 Some(v) => v.is_finite() && v >= lo && v <= hi && !(exclusive_lo && v == lo),
                 None => false,
@@ -1650,6 +1659,9 @@ impl Renderer {
             bail!("backdropBlur and backdropMarkup apply to svg leaves only; a {kind} node cannot set them");
         }
         let backdrop = backdrop_params(n)?;
+        if !n["backdropMarkup"].is_null() && n["backdropMarkup"].as_str().is_none() {
+            bail!("backdropMarkup must be a string");
+        }
         if backdrop.is_some() == n["backdropMarkup"].is_null() {
             bail!("backdropBlur and backdropMarkup must be set together on an svg leaf");
         }

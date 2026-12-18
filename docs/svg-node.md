@@ -82,9 +82,11 @@ The caption box's `backdrop-filter: blur(10px)` is applied on single-document
 document with the box rect, and the svg leaf blurs that crop of its own raster
 before drawing the caption over it. The earlier in-document emulation (drawing
 the frame-so-far again inside the markup) was measured at +23% median on steady
-captioned frames for an effect diluted by the box's 0.74 fill opacity; the crop
-blur costs a few percent (see the perf guard in `tests/backdrop-blur.test.mjs`
-and the PR record). The remaining residual is transition frames: there the
+captioned frames for an effect diluted by the box's 0.74 fill opacity. The crop
+blur instead measured unchanged on steady captioned frames at 1080p (median
+125.6 ms before, 124.9 ms and 125.8 ms after over 24 captures, recorded on
+PR 44; `tests/backdrop-blur.test.mjs` asserts softening, identity and
+rejection, not timing). The remaining residual is transition frames: there the
 caption rides in a tail leaf behind scene leaves, so its backdrop lives in
 earlier leaves and wants a compositor pass between leaves, which the native
 renderer does not have. Caption wrapping uses an empirical

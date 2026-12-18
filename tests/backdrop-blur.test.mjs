@@ -127,6 +127,13 @@ test("hostile backdrop declarations are rejected before rendering", NATIVE, asyn
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, sigma: "3" } }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, width: 0 } }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, radius: -1 } }],
+    // Non-number radius (reviewer-proven coercion to 0 on the first pass).
+    [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, radius: "6" } }],
+    [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, radius: true } }],
+    // Non-string backdropMarkup (reviewer-proven silent drop on the first pass).
+    [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: 42, backdropBlur: REGION }],
+    [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: { svg: FILL }, backdropBlur: REGION }],
+    [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: true, backdropBlur: REGION }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, bogus: 1 } }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { sigma: 3 } }],
   ];
@@ -136,6 +143,7 @@ test("hostile backdrop declarations are rejected before rendering", NATIVE, asyn
     const err = await native.capture(0).then(() => null, (e) => e);
     await native.close();
     assert.ok(err instanceof Error, `native accepted ${JSON.stringify(leaves)}`);
+    assert.match(err.message, /backdrop/i, `rejection was not backdrop validation: ${err.message}`);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
