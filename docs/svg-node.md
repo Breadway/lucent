@@ -77,22 +77,33 @@ transitions and chapter cards is applied by the native svg-leaf pass (see above)
 transition frames at 1080p dropped from a 359 ms median (648 ms on a chapter card) to 174 ms
 (150 ms), with steady frames unchanged at about 124 ms.
 
-The caption box's `backdrop-filter: blur(10px)` is applied on single-document
-(steady) frames (LUCENT-42): `seekParts` reports the caption as a second
-document with the box rect, and the svg leaf blurs that crop of its own raster
-before drawing the caption over it. The earlier in-document emulation (drawing
-the frame-so-far again inside the markup) was measured at +23% median on steady
-captioned frames for an effect diluted by the box's 0.74 fill opacity. The crop
-blur instead measured unchanged on steady captioned frames at 1080p (median
-125.6 ms before, 124.9 ms and 125.8 ms after over 24 captures, recorded on
-PR 44; `tests/backdrop-blur.test.mjs` asserts softening, identity and
-rejection, not timing). The remaining residual is transition frames: there the
-caption rides in a tail leaf behind scene leaves, so its backdrop lives in
-earlier leaves and wants a compositor pass between leaves, which the native
-renderer does not have. Caption wrapping uses an empirical
-1/64px rounding model fitted on two boundary cases; lines landing within about 0.3 px of
-the box width can still wrap differently from Chrome. Both are documented in the stage
-code where they live.
+Known remaining parity residuals (LUCENT-10, narrowed by LUCENT-42 and
+LUCENT-41). The caption box's `backdrop-filter: blur(10px)` is applied on
+single-document (steady) frames (LUCENT-42): `seekParts` reports the caption
+as a second document with the box rect, and the svg leaf blurs that crop of
+its own raster before drawing the caption over it. The earlier in-document
+emulation (drawing the frame-so-far again inside the markup) was measured at
++23% median on steady captioned frames for an effect diluted by the box's
+0.74 fill opacity. The crop blur instead measured unchanged on steady
+captioned frames at 1080p (median 125.6 ms before, 124.9 ms and 125.8 ms
+after over 24 captures, recorded on PR 44; `tests/backdrop-blur.test.mjs`
+asserts softening, identity and rejection, not timing). The remaining
+backdrop residual is transition frames: there the caption rides in a tail
+leaf behind scene leaves, so its backdrop lives in earlier leaves and wants
+a compositor pass between leaves, which the native renderer does not have.
+Caption wrapping uses an empirical 1/64px rounding model (words to nearest,
+spaces up) fitted on two boundary cases. The model was validated against
+Chrome over the full edu-native caption corpus (LUCENT-41): 326 captions,
+zero divergent line breaks, including the four lines landing within 0.5 px
+of the 1310 px content width (slack 0.14 px to 0.20 px, overflows 0.03 px
+and 0.27 px). The unquantized float model and round-to-nearest spaces each
+diverge on one of those captions, and rounding words up diverges on another,
+so the current pairing stands; the four boundary captions are pinned in
+tests/svg-native.test.mjs. Per-word shaping widths can still differ from
+Chrome by up to about 0.4 px on individual words (worst corpus case "d_k,"),
+which only matters if such a word lands that close to the box edge; no
+authored caption does. Both residuals are documented in the stage code
+where they live.
 
 That comparison is now repeatable: `node tools/verify-astra-native.mjs` renders sampled frames
 from every authored scene natively, checks the native timeline against the browser film's, and
