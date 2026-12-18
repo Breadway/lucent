@@ -15,6 +15,31 @@ export function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+function validateFramePost(post) {
+  const fail = () => { throw Error("Invalid frame post parameters"); };
+  if (!post || typeof post !== "object" || Array.isArray(post)) fail();
+  if (Object.keys(post).some((k) => !["vignette", "chromaticAberration"].includes(k))) fail();
+  const out = {};
+  if (post.vignette !== undefined) {
+    const v = post.vignette;
+    if (!v || typeof v !== "object" || Array.isArray(v)) fail();
+    if (Object.keys(v).some((k) => !["strength", "start", "color"].includes(k))) fail();
+    const strength = v.strength ?? 0.4, start = v.start ?? 0.55, color = v.color ?? "#000000";
+    if (!Number.isFinite(strength) || strength < 0 || strength > 1 ||
+        !Number.isFinite(start) || start < 0 || start >= 1 ||
+        typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) fail();
+    out.vignette = { strength, start, color };
+  }
+  if (post.chromaticAberration !== undefined) {
+    const c = post.chromaticAberration;
+    if (!c || typeof c !== "object" || Array.isArray(c)) fail();
+    if (Object.keys(c).some((k) => k !== "amount")) fail();
+    const amount = c.amount ?? 4;
+    if (!Number.isFinite(amount) || amount < 0 || amount > 64) fail();
+    out.chromaticAberration = { amount };
+  }
+  return out;
+}
 export function defineFilm(film) {
   if (film.apiVersion && film.apiVersion !== API_VERSION)
     throw Error(
@@ -32,6 +57,12 @@ export function defineFilm(film) {
     ) throw Error("Invalid frame grain parameters");
     for (const scene of film.scenes || []) {
       scene.requires = [...new Set([...(scene.requires || []), "frame-grain"])];
+    }
+  }
+  if (film.post !== undefined) {
+    validateFramePost(film.post);
+    for (const scene of film.scenes || []) {
+      scene.requires = [...new Set([...(scene.requires || []), "frame-post"])];
     }
   }
   let cursor = 0;
@@ -78,6 +109,10 @@ export function frameGraph(film, t, fps = 30) {
     // Grain is keyed by the output frame, not evaluation order or wall clock.
     // At 30 fps, frame 0 is time 0 and frame 1 is time 1/30.
     grain: film.grain ? { ...film.grain, frame: Math.floor(t * fps + 1e-9) } : undefined,
+    // Frame post effects apply once to the composited frame, after every scene
+    // layer and before frame grain. Defaults are filled here so both backends
+    // receive the same complete parameters.
+    post: film.post !== undefined ? validateFramePost(film.post) : undefined,
     children: film.scenes
       .filter((s) => t >= s.start && t < s.start + s.duration)
       .map((s) => ({
