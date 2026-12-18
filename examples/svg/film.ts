@@ -22,7 +22,8 @@ export default defineFilm({
       renderer: "portable",
       requires: ["svg"],
       dependencies: ["DejaVuSans.ttf"],
-      frame: (t) => svg(markup(t), { grain: { seed: Math.round(t * 30) } }),
+      // Grain keyed by the output frame index the renderer supplies, not the timestamp.
+      frame: (t, ctx) => svg(markup(t), { grain: { seed: ctx.frame } }),
     },
   ],
 });

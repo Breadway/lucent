@@ -35,6 +35,30 @@ const DEFS = `<defs>
 <filter id="capshadow" x="-20%" y="-60%" width="140%" height="260%"><feGaussianBlur stdDeviation="25"/></filter>
 </defs>`;
 
+/**
+ * Greedy caption line breaking over pre-measured word widths: returns lines of
+ * word indexes. A word joins the current line when it, plus one space, still
+ * fits; a line always holds at least one word however wide it is. Exported so
+ * the boundary behaviour can be locked down without a film.
+ */
+export function captionLineBreaks(widths, space, maxContent) {
+  const lines = [[]];
+  let width = 0;
+  widths.forEach((wordWidth, i) => {
+    const next = lines[lines.length - 1].length
+      ? width + space + wordWidth
+      : wordWidth;
+    if (lines[lines.length - 1].length && next > maxContent) {
+      lines.push([i]);
+      width = wordWidth;
+    } else {
+      lines[lines.length - 1].push(i);
+      width = next;
+    }
+  });
+  return lines;
+}
+
 const f = (n, d = 2) => +n.toFixed(d);
 const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const measureCache = new Map();
@@ -141,11 +165,54 @@ export class Stage {
 
   /** The whole frame at time T as one SVG document. */
   seek(T, frame = Math.round(T * FPS)) {
-    T = clamp(T, 0, this.total - 1e-4);
+    return this._joinFrame(this._frame(T, frame));
+  }
+
+  /**
+   * The frame as separate SVG documents: background, one per shown scene, then the
+   * sweep, HUD, captions, vignette and progress bar. Scene-wide blur is reported
+   * per scene part (`blur`, design px sigma) instead of being baked in as an SVG
+   * filter, so the native renderer can blur the rasterised scene with its fast
+   * pass rather than resvg's filter, which costs a frame-sized blur per scene in
+   * transitions. When no scene is blurred this is one document, as seek() returns.
+   */
+  seekParts(T, frame = Math.round(T * FPS)) {
+    const parts = this._frame(T, frame);
+    if (!parts.scenes.some((s) => s.blur > 0))
+      return [{ markup: this._joinFrame(parts), blur: 0 }];
+    const doc = (inner) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${HT}" viewBox="0 0 ${W} ${HT}">${DEFS}${inner}</svg>`;
+    return [
+      { markup: doc(parts.background), blur: 0 },
+      ...parts.scenes.map((s) => ({
+        markup: doc(`${s.open}>${s.inner}</g>`),
+        blur: s.blur,
+      })),
+      { markup: doc(parts.tail), blur: 0 },
+    ];
+  }
+
+  _joinFrame({ background, scenes, tail }) {
     const out = [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${HT}" viewBox="0 0 ${W} ${HT}">`,
       DEFS,
+      background,
     ];
+    scenes.forEach((s, i) => {
+      // CSS blur() on a whole scene, as an SVG filter in the single-document form.
+      if (s.blur > 0) {
+        out.push(
+          `<defs><filter id="sceneblur${i}" filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${HT}"><feGaussianBlur stdDeviation="${s.blur.toFixed(1)}"/></filter></defs>`,
+        );
+        out.push(`${s.open} filter="url(#sceneblur${i})">${s.inner}</g>`);
+      } else out.push(`${s.open}>${s.inner}</g>`);
+    });
+    out.push(tail, "</svg>");
+    return out.join("");
+  }
+
+  _frame(T, frame = Math.round(T * FPS)) {
+    T = clamp(T, 0, this.total - 1e-4);
     const weights = [];
     const shown = [];
     for (const s of this.scenes) {
@@ -189,38 +256,29 @@ export class Stage {
       }
     }
 
-    out.push(this.background(T, weights));
-    shown.forEach(({ s, o, sc, blur, tx, ty }, i) => {
-      // CSS blur() on a whole scene. A filter's default region is the content's bounding box
-      // padded by 10%, which resvg then clamps to five times the canvas; pin it to the frame
-      // so a transition costs a frame-sized blur and not a many-frame-sized one.
-      let filter = "";
-      if (blur > 0.2) {
-        out.push(
-          `<defs><filter id="sceneblur${i}" filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${HT}"><feGaussianBlur stdDeviation="${blur.toFixed(1)}"/></filter></defs>`,
-        );
-        filter = ` filter="url(#sceneblur${i})"`;
-      }
-      out.push(
-        `<g opacity="${f(o, 4)}" transform="translate(960 540) translate(${f(tx)} ${f(ty)}) scale(${f(sc, 5)}) translate(-960 -540)"${filter}>`,
-      );
-      for (const c of s.root.children) serialize(c, out);
-      out.push("</g>");
+    const background = this.background(T, weights);
+    const scenes = shown.map(({ s, o, sc, blur, tx, ty }) => {
+      const inner = [];
+      for (const c of s.root.children) serialize(c, inner);
+      return {
+        // CSS blur() on a whole scene. The single-document form pins the filter
+        // region to the frame (see _joinFrame); the parts form reports the sigma
+        // for the native raster blur. At or below 0.2px no blur is applied.
+        blur: blur > 0.2 ? blur : 0,
+        open: `<g opacity="${f(o, 4)}" transform="translate(960 540) translate(${f(tx)} ${f(ty)}) scale(${f(sc, 5)}) translate(-960 -540)"`,
+        inner: inner.join(""),
+      };
     });
+    let tail = "";
     if (sw > 0) {
       const x = lerp(-700, W + 300, E.inOutC(sw));
-      out.push(
-        `<g style="mix-blend-mode:screen" opacity="${f(Math.sin(sw * Math.PI) * 0.9, 4)}" transform="translate(260 550) translate(${f(x)} 0) skewX(-18) translate(-260 -550)"><rect x="0" y="-100" width="520" height="1300" fill="url(#sweepg)"/></g>`,
-      );
+      tail += `<g style="mix-blend-mode:screen" opacity="${f(Math.sin(sw * Math.PI) * 0.9, 4)}" transform="translate(260 550) translate(${f(x)} 0) skewX(-18) translate(-260 -550)"><rect x="0" y="-100" width="520" height="1300" fill="url(#sweepg)"/></g>`;
     }
-    out.push(this.hud(T));
-    out.push(this.captions(T));
-    out.push(`<rect width="${W}" height="${HT}" fill="url(#vignette)"/>`);
-    out.push(
-      `<rect x="0" y="${HT - 5}" width="${f((T / this.total) * W, 3)}" height="5" fill="url(#progg)" opacity=".9"/>`,
-    );
-    out.push("</svg>");
-    return out.join("");
+    tail += this.hud(T);
+    tail += this.captions(T);
+    tail += `<rect width="${W}" height="${HT}" fill="url(#vignette)"/>`;
+    tail += `<rect x="0" y="${HT - 5}" width="${f((T / this.total) * W, 3)}" height="5" fill="url(#progg)" opacity=".9"/>`;
+    return { background, scenes, tail };
   }
 
   moodOf(s) {
@@ -427,20 +485,11 @@ export class Stage {
 
     // greedy line breaking inside the 1380px max-width box (1px border + 34px padding)
     const maxContent = 1380 - 70;
-    const lines = [[]];
-    let width = 0;
-    for (const word of words) {
-      const next = lines[lines.length - 1].length
-        ? width + space + word.width
-        : word.width;
-      if (lines[lines.length - 1].length && next > maxContent) {
-        lines.push([word]);
-        width = word.width;
-      } else {
-        lines[lines.length - 1].push(word);
-        width = next;
-      }
-    }
+    const lines = captionLineBreaks(
+      words.map((w) => w.width),
+      space,
+      maxContent,
+    ).map((line) => line.map((i) => words[i]));
     const lineWidth = (line) =>
       line.reduce((a, w) => a + w.width, 0) + space * (line.length - 1);
     const widest = Math.max(...lines.map(lineWidth));
@@ -461,6 +510,13 @@ export class Stage {
     o.push(
       `<clipPath id="capcut"><path clip-rule="evenodd" d="M-200 -200H${W + 200}V${HT + 200}H-200Z ${rr(bx, by, boxW, boxH, 18)}"/></clipPath>`,
     );
+    // NOTE: the browser caption box also has backdrop-filter: blur(10px). SVG
+    // has no backdrop filter; the only in-document emulation is drawing the
+    // frame-so-far a second time, blurred and clipped to the box, under the
+    // fill. Measured on edu-native that re-render costs +23% median on steady
+    // captioned frames (124ms to 152ms at 1080p) for an effect diluted by the
+    // box's 0.74 fill opacity, so it is deliberately not done here. It wants a
+    // compositor-level backdrop blur instead. See docs/svg-node.md.
     o.push(
       `<g clip-path="url(#capcut)"><path d="${rr(bx, by + 14, boxW, boxH, 18)}" fill="#000" fill-opacity=".5" filter="url(#capshadow)"/></g>`,
     );

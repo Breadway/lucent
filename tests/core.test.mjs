@@ -50,6 +50,34 @@ test("frame grain uses output frame index and validates bounded parameters", () 
   assert.throws(() => defineFilm({ grain: { seed: 1, width: 5000 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
   assert.throws(() => defineFilm({ grain: { seed: 1, opacity: 0 / 0 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
 });
+test("frameGraph carries the supplied output frame index to grain and scene context", () => {
+  const seen = [];
+  const film = defineFilm({
+    grain: { seed: 7, width: 4, height: 2 },
+    scenes: [
+      {
+        id: "g",
+        duration: 4,
+        frame: (t, ctx) => {
+          seen.push(ctx.frame);
+          return { type: "rect" };
+        },
+      },
+    ],
+  });
+  // The supplied index wins over timestamp derivation even when the two
+  // disagree (here derivation at 30000/1001 would give 29, not 1001): renderers
+  // pass the export loop's frame counter, which is authoritative.
+  const graph = frameGraph(film, 1, 30000 / 1001, 1001);
+  assert.equal(graph.grain.frame, 1001);
+  assert.deepEqual(seen, [1001]);
+  // Without a supplied index the timestamp derivation is unchanged.
+  seen.length = 0;
+  assert.equal(frameGraph(film, 0.5, 30).grain.frame, 15);
+  assert.deepEqual(seen, [15]);
+  assert.throws(() => frameGraph(film, 0, 30, -1), /frame index/);
+  assert.throws(() => frameGraph(film, 0, 30, 1.5), /frame index/);
+});
 test("frame bloom validates bounded parameters, fills defaults and requires frame-bloom", () => {
   const film = defineFilm({
     bloom: {},

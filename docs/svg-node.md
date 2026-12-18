@@ -9,11 +9,20 @@ transform, and blends the result like any other leaf. Declare `requires: ["svg"]
   variable `wght` axis from `font-weight`, but only for weights that are multiples of 100.
 - A run of text is reshaped **entirely** in a fallback font as soon as one glyph is missing from
   the primary font. Scripts that can hit this should split runs themselves (the Astra shim does).
+  The shipped fallback faces are regular only and usvg has no synthetic bold, so the Astra shim
+  emboldens bold fallback runs with a same-colour stroke (weight pinned to 400 in the markup,
+  advances measured at 400, as Chrome's fake bold keeps advances). A project that ships real
+  bold fallback faces should not rely on that shim behaviour.
 - `grain: {seed, opacity = 0.055, width = 320, height = 180}` overlays deterministic noise,
   scaled up without smoothing, with the `overlay` blend (the Astra page's film grain).
   The leaf routine shares the frame-level seed rule: an optional `frame` index is added
   to `seed` with 32-bit wrapping, so per-frame leaf grain stays reproducible across
   reruns and out-of-order seeks.
+- `blur: sigma` (design px, 0 to 128, needs the `blur` capability) blurs the rasterised
+  document with the fast native pass instead of an in-markup `feGaussianBlur` filter,
+  which at frame size costs tenths of a second in resvg. See `docs/native-blur.md`
+  ("SVG leaf blur and scene-wide blur") for the pass shape and how its kernel compares
+  with resvg's filter.
 - Clip masks from enclosing groups are not applied to the document. Group opacity is.
 - A filter's default region is the content bounding box +10%, which resvg clamps to five frames.
   Give large blurs `filterUnits="userSpaceOnUse"` and a frame-sized region.
@@ -49,13 +58,24 @@ export default createAstraFilm({
 
 `/engine/...` imports resolve to this repository, as they do for the browser adapter. See
 `lucent-films/astra-films/edu-native/` (Astra Film 2) for a complete project, including how its fonts are
-prepared. `inspect` always opens a browser, so use `build --backend native` and `render --backend
-native` for these films.
+prepared. `inspect --backend native` reports these films without opening a browser; `build
+--backend native` and `render --backend native` render them.
 
 Measured on Astra Film 2 (83 scenes, 2958 s): every scene renders; across 249 sample frames the
 native result differs from the browser's by a median 2.6/255 mean absolute error (25.7 dB PSNR),
-worst 4.2, mostly text-edge antialiasing. Frames take ~210 ms on average; a scene-wide blur
-(transitions, chapter cards) costs up to ~0.8 s.
+worst 4.2, mostly text-edge antialiasing. Frames take ~210 ms on average. Scene-wide blur in
+transitions and chapter cards is applied by the native svg-leaf pass (see above): sampled
+transition frames at 1080p dropped from a 359 ms median (648 ms on a chapter card) to 174 ms
+(150 ms), with steady frames unchanged at about 124 ms.
+
+Known remaining parity residuals (LUCENT-10): the caption box's
+`backdrop-filter: blur(10px)` is not emulated. The in-document emulation (drawing the
+frame-so-far again, blurred and clipped to the box) was measured at +23% median on steady
+captioned frames for an effect diluted by the box's 0.74 fill opacity, so it wants a
+compositor-level backdrop blur rather than a re-render. Caption wrapping uses an empirical
+1/64px rounding model fitted on two boundary cases; lines landing within about 0.3 px of
+the box width can still wrap differently from Chrome. Both are documented in the stage
+code where they live.
 
 That comparison is now repeatable: `node tools/verify-astra-native.mjs` renders sampled frames
 from every authored scene natively, checks the native timeline against the browser film's, and

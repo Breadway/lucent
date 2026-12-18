@@ -15,7 +15,7 @@ export function createAstraFilm({
 }) {
   installDocument();
   const stage = new Stage(scenes, narration, opts);
-  const common = { renderer: "portable", requires: ["svg"] };
+  const common = { renderer: "portable", requires: ["svg", "blur"] };
   return defineFilm({
     seed: 0,
     background,
@@ -35,13 +35,23 @@ export function createAstraFilm({
         start: 0,
         duration: stage.total,
         ...common,
-        frame(t) {
-          const frame = Math.round(t * FPS);
-          return {
+        frame(t, ctx) {
+          // Grain is keyed by the render's output frame index (ctx.frame, from
+          // the export loop), as the browser stage's drawGrain(frame) is, not
+          // re-derived from the timestamp at the authored 30 fps. It falls back
+          // to the timestamp only when no index was supplied (viewer previews).
+          const frame = ctx?.frame ?? Math.round(t * FPS);
+          // One svg leaf per stage part. Blurred scenes become leaves with a
+          // blur sigma for the native raster pass instead of an SVG filter.
+          // Grain goes on every part: each part's visible pixels are grained
+          // once, with the same noise field, and transparent texels contribute
+          // nothing at composite, so the whole frame ends up grained once.
+          return stage.seekParts(t, frame).map((part) => ({
             type: "svg",
-            markup: stage.seek(t, frame),
+            markup: part.markup,
+            ...(part.blur > 0 ? { blur: part.blur } : {}),
             grain: { seed: frame * 7919, ...GRAIN },
-          };
+          }));
         },
       },
     ],
