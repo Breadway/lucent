@@ -193,14 +193,36 @@ export class Stage {
    * per scene part (`blur`, design px sigma) instead of being baked in as an SVG
    * filter, so the native renderer can blur the rasterised scene with its fast
    * pass rather than resvg's filter, which costs a frame-sized blur per scene in
-   * transitions. When no scene is blurred this is one document, as seek() returns.
+   * transitions. When no scene is blurred this is one document, as seek() returns,
+   * except that a captioned steady frame splits the caption into a second
+   * document (`backdropMarkup` plus `backdropBlur`, the caption box rect and
+   * sigma in design px): the native svg leaf rasterises the frame-so-far,
+   * blurs just that crop of its own raster, then draws the caption document
+   * over it, which is the browser caption box's `backdrop-filter: blur(10px)`
+   * without a second full-frame render. In the multi-part transition form the
+   * caption rides in the tail document with no backdrop blur: the backdrop
+   * there lives in earlier leaves the tail raster cannot see, and blurring it
+   * wants a compositor pass between leaves, which the native renderer does
+   * not have.
    */
   seekParts(T, frame = Math.round(T * FPS)) {
     const parts = this._frame(T, frame);
-    if (!parts.scenes.some((s) => s.blur > 0))
-      return [{ markup: this._joinFrame(parts), blur: 0 }];
     const doc = (inner) =>
       `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${HT}" viewBox="0 0 ${W} ${HT}">${DEFS}${inner}</svg>`;
+    if (!parts.scenes.some((s) => s.blur > 0)) {
+      if (!parts.caption) return [{ markup: this._joinFrame(parts), blur: 0 }];
+      const scenesInner = parts.scenes
+        .map((s) => `${s.open}>${s.inner}</g>`)
+        .join("");
+      return [
+        {
+          markup: doc(parts.background + scenesInner + parts.tailPre),
+          backdropMarkup: doc(parts.caption.markup + parts.tailPost),
+          backdropBlur: parts.caption.backdrop,
+          blur: 0,
+        },
+      ];
+    }
     return [
       { markup: doc(parts.background), blur: 0 },
       ...parts.scenes.map((s) => ({
@@ -288,16 +310,20 @@ export class Stage {
         inner: inner.join(""),
       };
     });
-    let tail = "";
+    // Tail split around the caption: sweep and HUD before it, vignette and
+    // progress bar after it. `tail` keeps the joined form for seek().
+    let tailPre = "";
     if (sw > 0) {
       const x = lerp(-700, W + 300, E.inOutC(sw));
-      tail += `<g style="mix-blend-mode:screen" opacity="${f(Math.sin(sw * Math.PI) * 0.9, 4)}" transform="translate(260 550) translate(${f(x)} 0) skewX(-18) translate(-260 -550)"><rect x="0" y="-100" width="520" height="1300" fill="url(#sweepg)"/></g>`;
+      tailPre += `<g style="mix-blend-mode:screen" opacity="${f(Math.sin(sw * Math.PI) * 0.9, 4)}" transform="translate(260 550) translate(${f(x)} 0) skewX(-18) translate(-260 -550)"><rect x="0" y="-100" width="520" height="1300" fill="url(#sweepg)"/></g>`;
     }
-    tail += this.hud(T);
-    tail += this.captions(T);
-    tail += `<rect width="${W}" height="${HT}" fill="url(#vignette)"/>`;
-    tail += `<rect x="0" y="${HT - 5}" width="${f((T / this.total) * W, 3)}" height="5" fill="url(#progg)" opacity=".9"/>`;
-    return { background, scenes, tail };
+    tailPre += this.hud(T);
+    const caption = this.captions(T);
+    const tailPost =
+      `<rect width="${W}" height="${HT}" fill="url(#vignette)"/>` +
+      `<rect x="0" y="${HT - 5}" width="${f((T / this.total) * W, 3)}" height="5" fill="url(#progg)" opacity=".9"/>`;
+    const tail = tailPre + (caption ? caption.markup : "") + tailPost;
+    return { background, scenes, tail, tailPre, caption, tailPost };
   }
 
   moodOf(s) {
@@ -465,13 +491,16 @@ export class Stage {
     return o.join("");
   }
 
+  // The caption box markup plus its backdrop rect, or null when no caption
+  // is showing. The backdrop is the browser box's `backdrop-filter: blur(10px)`
+  // region (border box, radius 18), following the entry translate below.
   captions(T) {
     const cur = this.currentScene(T);
-    if (!cur || !cur.caps || !cur.caps.length) return "";
+    if (!cur || !cur.caps || !cur.caps.length) return null;
     const t = T - cur.start;
     let idx = -1;
     for (let i = 0; i < cur.caps.length; i++) if (t >= cur.caps[i][0]) idx = i;
-    if (idx < 0) return "";
+    if (idx < 0) return null;
     const at = cur.caps[idx][0];
     const nextAt =
       idx + 1 < cur.caps.length ? cur.caps[idx + 1][0] : cur.dur - 0.2;
@@ -530,13 +559,13 @@ export class Stage {
     o.push(
       `<clipPath id="capcut"><path clip-rule="evenodd" d="M-200 -200H${W + 200}V${HT + 200}H-200Z ${rr(bx, by, boxW, boxH, 18)}"/></clipPath>`,
     );
-    // NOTE: the browser caption box also has backdrop-filter: blur(10px). SVG
-    // has no backdrop filter; the only in-document emulation is drawing the
-    // frame-so-far a second time, blurred and clipped to the box, under the
-    // fill. Measured on edu-native that re-render costs +23% median on steady
-    // captioned frames (124ms to 152ms at 1080p) for an effect diluted by the
-    // box's 0.74 fill opacity, so it is deliberately not done here. It wants a
-    // compositor-level backdrop blur instead. See docs/svg-node.md.
+    // The browser caption box also has backdrop-filter: blur(10px). SVG has
+    // no backdrop filter, and drawing the frame-so-far a second time inside
+    // the document measured +23% median on steady captioned frames (124ms to
+    // 152ms at 1080p) for an effect diluted by the box's 0.74 fill opacity.
+    // Instead seekParts() reports this box as the leaf's backdropBlur rect
+    // and the native renderer blurs that crop of its own raster before
+    // drawing this caption document over it. See docs/svg-node.md.
     o.push(
       `<g clip-path="url(#capcut)"><path d="${rr(bx, by + 14, boxW, boxH, 18)}" fill="#000" fill-opacity=".5" filter="url(#capshadow)"/></g>`,
     );
@@ -559,6 +588,16 @@ export class Stage {
       }
     });
     o.push("</g>");
-    return o.join("");
+    return {
+      markup: o.join(""),
+      backdrop: {
+        sigma: 10,
+        x: bx,
+        y: by + (1 - pLine) * 10,
+        width: boxW,
+        height: boxH,
+        radius: 18,
+      },
+    };
   }
 }
