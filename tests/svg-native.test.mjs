@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { PNG } from "pngjs";
 import { project } from "../src/project.mjs";
@@ -234,6 +236,60 @@ test(
       true,
       JSON.stringify(info.capabilities.native),
     );
+  },
+);
+
+test(
+  "verify-astra-native tool reports clean coverage for a scenegraph fixture",
+  { skip: !process.env.FILM_NATIVE, timeout: 180000 },
+  () => {
+    const engine = path.resolve(import.meta.dirname, "..");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "lucent-verify-astra-"));
+    try {
+      fs.writeFileSync(
+        path.join(root, "film.js"),
+        `export default {apiVersion:"0.1.0",seed:1,background:"#000000",duration:4,scenes:[{id:"a",start:0,duration:2,renderer:"portable",requires:[],frame:()=>({type:"rect",x:2,y:2,width:10,height:6,color:"#ff0000"})},{id:"b",start:2,duration:2,renderer:"portable",requires:[],frame:()=>({type:"rect",x:20,y:10,width:8,height:8,color:"#00ff00"})}]};`,
+      );
+      fs.writeFileSync(
+        path.join(root, "g.film.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          apiVersion: "0.1.0",
+          id: "g",
+          renderer: "portable",
+          adapter: "scenegraph",
+          entry: "film.js",
+          design: { width: 64, height: 36 },
+          fonts: [],
+        }),
+      );
+      const out = path.join(root, "report.json");
+      const run = spawnSync(
+        "node",
+        [
+          "tools/verify-astra-native.mjs",
+          "--project",
+          path.join(root, "g.film.json"),
+          "--no-browser",
+          "--size",
+          "64x36",
+          "--samples",
+          "2",
+          "--out",
+          out,
+        ],
+        { cwd: engine, encoding: "utf8", timeout: 150000 },
+      );
+      assert.equal(run.status, 0, run.stderr);
+      const report = JSON.parse(fs.readFileSync(out, "utf8"));
+      assert.equal(report.native.scenes, 2);
+      assert.equal(report.summary.sampleCount, 4);
+      assert.equal(report.summary.failures, 0);
+      assert.equal(report.browser, null);
+      assert.ok(report.scenes.every((s) => s.frames.every((f) => f.nativeOk)));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   },
 );
 
