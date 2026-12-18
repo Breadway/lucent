@@ -23,6 +23,15 @@ transform, and blends the result like any other leaf. Declare `requires: ["svg"]
   which at frame size costs tenths of a second in resvg. See `docs/native-blur.md`
   ("SVG leaf blur and scene-wide blur") for the pass shape and how its kernel compares
   with resvg's filter.
+- `backdropMarkup` plus `backdropBlur: {sigma, x, y, width, height, radius}` (design px,
+  needs the `backdrop-blur` capability; the two fields must be set together, on svg
+  leaves only) emulates a CSS `backdrop-filter` inside one leaf: the document is
+  rasterised, the rounded rect is blurred in place from a region-sized crop of that
+  raster, and then `backdropMarkup` is rasterised over it into the same surface.
+  The transform must be axis-aligned with positive scale. This only sees the leaf's
+  own frame-so-far: a backdrop spanning earlier leaves wants a compositor pass
+  between leaves, which the native renderer does not have (the Astra stage's
+  transition parts are that case, below).
 - Clip masks from enclosing groups are not applied to the document. Group opacity is.
 - A filter's default region is the content bounding box +10%, which resvg clamps to five frames.
   Give large blurs `filterUnits="userSpaceOnUse"` and a frame-sized region.
@@ -68,11 +77,19 @@ transitions and chapter cards is applied by the native svg-leaf pass (see above)
 transition frames at 1080p dropped from a 359 ms median (648 ms on a chapter card) to 174 ms
 (150 ms), with steady frames unchanged at about 124 ms.
 
-Known remaining parity residuals (LUCENT-10): the caption box's
-`backdrop-filter: blur(10px)` is not emulated. The in-document emulation (drawing the
-frame-so-far again, blurred and clipped to the box) was measured at +23% median on steady
-captioned frames for an effect diluted by the box's 0.74 fill opacity, so it wants a
-compositor-level backdrop blur rather than a re-render. Caption wrapping uses an empirical
+The caption box's `backdrop-filter: blur(10px)` is applied on single-document
+(steady) frames (LUCENT-42): `seekParts` reports the caption as a second
+document with the box rect, and the svg leaf blurs that crop of its own raster
+before drawing the caption over it. The earlier in-document emulation (drawing
+the frame-so-far again inside the markup) was measured at +23% median on steady
+captioned frames for an effect diluted by the box's 0.74 fill opacity. The crop
+blur instead measured unchanged on steady captioned frames at 1080p (median
+125.6 ms before, 124.9 ms and 125.8 ms after over 24 captures, recorded on
+PR 44; `tests/backdrop-blur.test.mjs` asserts softening, identity and
+rejection, not timing). The remaining residual is transition frames: there the
+caption rides in a tail leaf behind scene leaves, so its backdrop lives in
+earlier leaves and wants a compositor pass between leaves, which the native
+renderer does not have. Caption wrapping uses an empirical
 1/64px rounding model fitted on two boundary cases; lines landing within about 0.3 px of
 the box width can still wrap differently from Chrome. Both are documented in the stage
 code where they live.
@@ -87,7 +104,8 @@ identical native and browser timelines (83 scenes, 2958.43 s), a median per-scen
 absolute error of 3.35/255 against the browser, worst scene c7_pointer at 4.71/255, and no
 scene over threshold. A full-film render (88,753 frames at 30 fps) has not been run; at the
 measured per-frame costs it is a multi-hour export, not a porting gap. The remaining known
-parity residuals are the LUCENT-10 items (caption backdrop blur, caption wrap edge cases).
+parity residuals are the LUCENT-10 caption wrap edge cases and the caption backdrop
+blur on multi-part transition frames described above.
 
 ## Debugging aids
 

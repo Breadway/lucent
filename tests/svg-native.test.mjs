@@ -210,6 +210,45 @@ test("stage seekParts splits blurred transition scenes out of the svg filter", (
   assert.equal(steady[0].markup, stage.seek(5));
 });
 
+test("stage seekParts splits a steady caption into the backdrop document", () => {
+  installDocument();
+  globalThis.__measure_text = (text) => text.length * 10;
+  globalThis.__has_glyph = () => false;
+  const scene = {
+    id: "one",
+    dur: 10,
+    caps: [[1, "hello caption"]],
+    build(root) {
+      const el = document.createElementNS("", "text");
+      el.setAttribute("x", 10);
+      el.setAttribute("y", 20);
+      el.textContent = "one";
+      root.appendChild(el);
+      return {};
+    },
+    update() {},
+  };
+  const stage = new Stage([scene]);
+  const parts = stage.seekParts(5);
+  assert.equal(parts.length, 1);
+  // The caption text moved to the backdrop document; the frame-so-far
+  // document carries only the backdrop rect geometry.
+  assert.match(parts[0].backdropMarkup, />hello<\/text>/);
+  assert.match(parts[0].backdropMarkup, />caption<\/text>/);
+  assert.doesNotMatch(parts[0].markup, />hello<\/text>/);
+  assert.equal(parts[0].backdropBlur.sigma, 10);
+  assert.equal(parts[0].backdropBlur.radius, 18);
+  assert.ok(parts[0].backdropBlur.width > 0 && parts[0].backdropBlur.height > 0);
+  // The single-document form keeps the caption inline, with no backdrop:
+  // a standalone SVG document has nowhere to blur a backdrop from.
+  assert.match(stage.seek(5), />hello<\/text>/);
+  assert.doesNotMatch(stage.seek(5), /backdrop/);
+  // No caption, no split: the steady document is seek() again.
+  const bare = new Stage([{ ...scene, caps: [] }]);
+  assert.equal(bare.seekParts(5)[0].markup, bare.seek(5));
+  assert.equal(bare.seekParts(5)[0].backdropMarkup, undefined);
+});
+
 test(
   "inspect --backend native reports a scenegraph film without a browser",
   { skip: !process.env.FILM_NATIVE, timeout: 180000 },

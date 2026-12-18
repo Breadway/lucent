@@ -290,6 +290,66 @@ fn blur_sigma(n: &Value) -> Result<Option<f32>> {
         }
     }
 }
+/// A `backdropBlur` declaration on an svg leaf: blur the leaf's own raster so
+/// far inside a rounded rect (the CSS `backdrop-filter` of a caption box drawn
+/// by a later `backdropMarkup` document in the same leaf). All values are in
+/// design px: `sigma` is the Gaussian standard deviation, `x`/`y`/`width`/
+/// `height` the rect, `radius` its corner radius (default 0). Zero sigma means
+/// no blur. Hostile values are rejected before any allocation.
+struct BackdropParams {
+    sigma: f32,
+    rect: [f32; 4],
+    radius: f32,
+}
+fn backdrop_params(n: &Value) -> Result<Option<BackdropParams>> {
+    match n.get("backdropBlur") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let obj = value.as_object().context("Invalid backdropBlur parameters")?;
+            if obj.keys().any(|k| !["sigma", "x", "y", "width", "height", "radius"].contains(&k.as_str())) {
+                bail!("Invalid backdropBlur parameters");
+            }
+            let num = |key: &str| obj.get(key).and_then(Value::as_f64);
+            let (sigma, x, y, width, height) = (num("sigma"), num("x"), num("y"), num("width"), num("height"));
+            // Radius defaults to 0 only when absent (or null, the absent
+            // convention for optional props here); a present non-number such
+            // as a string is rejected, never coerced.
+            let radius = match obj.get("radius") {
+                None | Some(Value::Null) => 0.,
+                Some(value) => match value.as_f64() {
+                    Some(r) => r,
+                    None => bail!("Invalid backdropBlur parameters"),
+                },
+            };
+            let ok = |v: Option<f64>, lo: f64, hi: f64, exclusive_lo: bool| match v {
+                Some(v) => v.is_finite() && v >= lo && v <= hi && !(exclusive_lo && v == lo),
+                None => false,
+            };
+            if !ok(sigma, 0., MAX_BLUR_SIGMA as f64, false)
+                || !ok(x, -16384., 16384., false)
+                || !ok(y, -16384., 16384., false)
+                || !ok(width, 0., 16384., true)
+                || !ok(height, 0., 16384., true)
+                || !radius.is_finite()
+                || !(0. ..=16384.).contains(&radius)
+            {
+                bail!("Invalid backdropBlur parameters");
+            }
+            // Same narrowing guard as blur_sigma: keep a positive f64 sigma
+            // from collapsing to a silent zero in f32 (0 is allowed here only
+            // when the author wrote 0).
+            let sigma = sigma.unwrap();
+            if sigma > 0. && (sigma as f32) == 0. {
+                bail!("Invalid backdropBlur parameters");
+            }
+            Ok(Some(BackdropParams {
+                sigma: sigma as f32,
+                rect: [x.unwrap() as f32, y.unwrap() as f32, width.unwrap() as f32, height.unwrap() as f32],
+                radius: radius as f32,
+            }))
+        }
+    }
+}
 /// Path of a `rect`, `circle` or `path` leaf in its own coordinates.
 fn leaf_geometry(n: &Value, kind: &str) -> Result<tiny_skia::Path> {
     let x = v(n, "x", 0.);
@@ -1009,7 +1069,7 @@ impl Gpu {
                 },
             );
             let hardware = !matches!(adapter_info.device_type, wgpu::DeviceType::Cpu);
-            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur","shadows","clip-feather","frame-post"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
+            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur","shadows","clip-feather","frame-post","backdrop-blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
             Ok(Self {
                 device,
                 queue,
@@ -1595,6 +1655,16 @@ impl Renderer {
         if !n["shadow"].is_null() && !matches!(kind, "rect" | "circle" | "path") {
             bail!("shadow applies to rect, circle and path leaves only; a {kind} node cannot set it");
         }
+        if (!n["backdropBlur"].is_null() || !n["backdropMarkup"].is_null()) && kind != "svg" {
+            bail!("backdropBlur and backdropMarkup apply to svg leaves only; a {kind} node cannot set them");
+        }
+        let backdrop = backdrop_params(n)?;
+        if !n["backdropMarkup"].is_null() && n["backdropMarkup"].as_str().is_none() {
+            bail!("backdropMarkup must be a string");
+        }
+        if backdrop.is_some() == n["backdropMarkup"].is_null() {
+            bail!("backdropBlur and backdropMarkup must be set together on an svg leaf");
+        }
         let blur = blur_sigma(n)?;
         let shadow = shadow_params(n)?;
         if !["group", "camera"].contains(&kind) {
@@ -1623,9 +1693,42 @@ impl Renderer {
                 // The svg leaf blur runs on the rasterised document in device px, so
                 // scale the design sigma by the transform stretch, as per-leaf blur does.
                 let svg_blur = blur.map(|s| s * max_scale(transform));
-                let pixels = self
-                    .svg
-                    .render(markup, ts, width, height, n.get("grain"), svg_blur)?;
+                // Backdrop blur region is design rect under the same transform;
+                // a rotated or sheared rect has no rounded-rect clip here.
+                let backdrop = match (&backdrop, n["backdropMarkup"].as_str()) {
+                    (Some(params), Some(backdrop_markup)) => {
+                        if transform.kx != 0. || transform.ky != 0. || transform.sx <= 0. || transform.sy <= 0. {
+                            bail!("backdropBlur needs an axis-aligned transform with positive scale");
+                        }
+                        if params.sigma * max_scale(transform) > MAX_BLUR_SIGMA {
+                            bail!("backdropBlur sigma exceeds the {MAX_BLUR_SIGMA}px device limit");
+                        }
+                        let region = [
+                            params.rect[0] * transform.sx + transform.tx,
+                            params.rect[1] * transform.sy + transform.ty,
+                            params.rect[2] * transform.sx,
+                            params.rect[3] * transform.sy,
+                        ];
+                        Some((
+                            backdrop_markup,
+                            svg::Backdrop {
+                                sigma: params.sigma * max_scale(transform),
+                                region,
+                                radius: params.radius * max_scale(transform),
+                            },
+                        ))
+                    }
+                    _ => None,
+                };
+                let pixels = self.svg.render(
+                    markup,
+                    ts,
+                    width,
+                    height,
+                    n.get("grain"),
+                    svg_blur,
+                    backdrop.as_ref().map(|(m, b)| (*m, b)),
+                )?;
                 self.prof.add("svg-render", t_svg);
                 let t_composite = Instant::now();
                 self.gpu.composite(
