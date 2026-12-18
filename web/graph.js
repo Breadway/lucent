@@ -139,6 +139,7 @@ export class GraphRenderer {
         visit(child, [...parents, { ...n, type: "group" }]);
     };
     visit(graph, []);
+    if (graph.post) this.compositor.post(graph.post);
     if (graph.grain) this.compositor.grain(graph.grain);
     c.resetTransform();
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);

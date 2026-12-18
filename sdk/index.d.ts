@@ -33,6 +33,22 @@ export interface Scene {
     context: { time: number; scene: Scene; random: () => number },
   ) => Node | Node[];
 }
+export interface FrameVignette {
+  /** Darkening strength at the corners, in [0, 1]. Default 0.4. */
+  strength?: number;
+  /** Normalized distance from the center where the vignette starts, in [0, 1). Default 0.55. */
+  start?: number;
+  /** Hex color mixed toward at full strength. Default "#000000". */
+  color?: string;
+}
+export interface ChromaticAberration {
+  /** Maximum red and blue offset in output pixels at the corners. Default 4, range [0, 64]. */
+  amount?: number;
+}
+export interface FramePost {
+  vignette?: FrameVignette;
+  chromaticAberration?: ChromaticAberration;
+}
 export interface Film {
   apiVersion?: string;
   duration: number;
@@ -40,6 +56,8 @@ export interface Film {
   seed?: number;
   background?: string;
   grain?: { seed: number; opacity?: number; width?: number; height?: number };
+  /** Frame level post stack applied after compositing. Needs the "frame-post" capability. */
+  post?: FramePost;
 }
 
 export interface TtsProvider {

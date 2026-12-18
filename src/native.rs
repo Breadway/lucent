@@ -1009,7 +1009,7 @@ impl Gpu {
                 },
             );
             let hardware = !matches!(adapter_info.device_type, wgpu::DeviceType::Cpu);
-            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","blend-lighter","blur","shadows","clip-feather"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
+            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","blend-lighter","blur","shadows","clip-feather","frame-post"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
             Ok(Self {
                 device,
                 queue,
@@ -2136,6 +2136,10 @@ impl Renderer {
         let t_read = Instant::now();
         let bytes = self.gpu.read(&target, 8)?;
         self.prof.add("readback", t_read);
+        let bytes = match graph.get("post") {
+            Some(post) if !post.is_null() => apply_frame_post(bytes, post, width, height)?,
+            _ => bytes,
+        };
         if let Some(grain) = graph.get("grain") {
             apply_frame_grain(bytes, grain, width, height)
         } else {
@@ -2236,6 +2240,126 @@ impl Renderer {
         self.prof.flush();
     }
 }
+/// Frame-level post stack: chromatic aberration, then vignette. Operates once
+/// on the composited linear-light RGBA16F frame, before frame grain and before
+/// sRGB encoding. Alpha is untouched. Distance is measured from the frame
+/// center in texel space, normalized so a corner texel is near 1. Aberration
+/// samples red and blue at plus and minus a radial offset of `amount` pixels
+/// scaled by distance squared, with green sampled at the center. Vignette
+/// mixes toward its color by `strength` times a smoothstep from `start` to the
+/// corner distance. Zero amount and zero strength return the input unchanged
+/// after validation.
+fn apply_frame_post(
+    mut bytes: Vec<u8>,
+    post: &Value,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>> {
+    let invalid = || anyhow::anyhow!("Invalid frame post parameters");
+    let obj = post.as_object().ok_or_else(invalid)?;
+    if obj.keys().any(|k| k != "vignette" && k != "chromaticAberration") {
+        return Err(invalid());
+    }
+    let mut amount = 0.0f32;
+    if let Some(c) = obj.get("chromaticAberration") {
+        let c = c.as_object().ok_or_else(invalid)?;
+        if c.keys().any(|k| k != "amount") {
+            return Err(invalid());
+        }
+        let a = c.get("amount").and_then(Value::as_f64).unwrap_or(4.0);
+        if !a.is_finite() || !(0.0..=64.0).contains(&a) {
+            return Err(invalid());
+        }
+        amount = a as f32;
+    }
+    let mut vignette: Option<(f32, f32, [f32; 3])> = None;
+    if let Some(v) = obj.get("vignette") {
+        let v = v.as_object().ok_or_else(invalid)?;
+        if v.keys().any(|k| !["strength", "start", "color"].contains(&k.as_str())) {
+            return Err(invalid());
+        }
+        let strength = v.get("strength").and_then(Value::as_f64).unwrap_or(0.4);
+        let start = v.get("start").and_then(Value::as_f64).unwrap_or(0.55);
+        let color_str = v.get("color").and_then(Value::as_str).unwrap_or("#000000");
+        if !strength.is_finite()
+            || !(0.0..=1.0).contains(&strength)
+            || !start.is_finite()
+            || start < 0.0
+            || start >= 1.0
+            || color_str.len() != 7
+        {
+            return Err(invalid());
+        }
+        let rgb8 = color(color_str).map_err(|_| invalid())?;
+        vignette = Some((
+            strength as f32,
+            start as f32,
+            [0, 1, 2].map(|i| linear(rgb8[i] as f32 / 255.0)),
+        ));
+    }
+    let strength = vignette.map(|v| v.0).unwrap_or(0.0);
+    if amount == 0.0 && strength == 0.0 {
+        return Ok(bytes);
+    }
+    let (w, h) = (width as f32, height as f32);
+    let aspect = w / h;
+    let denom = (aspect * aspect + 1.0).sqrt();
+    let src = if amount > 0.0 { bytes.clone() } else { Vec::new() };
+    let sample = |data: &[u8], x: i32, y: i32, c: usize| -> f32 {
+        let x = x.clamp(0, width as i32 - 1) as usize;
+        let y = y.clamp(0, height as i32 - 1) as usize;
+        let i = (y * width as usize + x) * 8 + c * 2;
+        f16::from_le_bytes([data[i], data[i + 1]]).to_f32()
+    };
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let dx = x as f32 + 0.5 - w / 2.0;
+            let dy = y as f32 + 0.5 - h / 2.0;
+            let nx = dx / (w / 2.0);
+            let ny = dy / (h / 2.0);
+            let dist = (((nx * aspect) * (nx * aspect) + ny * ny).sqrt() / denom).min(1.0);
+            let ci = (y as usize * width as usize + x as usize) * 8;
+            let alpha = if amount > 0.0 {
+                sample(&src, x, y, 3)
+            } else {
+                f16::from_le_bytes([bytes[ci + 6], bytes[ci + 7]]).to_f32()
+            };
+            let mut rgb = [0.0f32; 3];
+            if amount > 0.0 {
+                let len = (dx * dx + dy * dy).sqrt();
+                let scale = if len > 0.0 {
+                    amount * dist * dist / len
+                } else {
+                    0.0
+                };
+                let ox = dx * scale;
+                let oy = dy * scale;
+                rgb[0] = sample(&src, (x as f32 + ox).round() as i32, (y as f32 + oy).round() as i32, 0);
+                rgb[1] = sample(&src, x, y, 1);
+                rgb[2] = sample(&src, (x as f32 - ox).round() as i32, (y as f32 - oy).round() as i32, 2);
+            } else {
+                for c in 0..3 {
+                    rgb[c] = f16::from_le_bytes([bytes[ci + c * 2], bytes[ci + c * 2 + 1]]).to_f32();
+                }
+            }
+            if let Some((s, start, color)) = vignette {
+                if s > 0.0 {
+                    let t = ((dist - start) / (1.0 - start)).clamp(0.0, 1.0);
+                    let k = s * t * t * (3.0 - 2.0 * t);
+                    for c in 0..3 {
+                        rgb[c] += (color[c] * alpha - rgb[c]) * k;
+                    }
+                }
+            }
+            for c in 0..3 {
+                bytes[ci + c * 2..ci + c * 2 + 2]
+                    .copy_from_slice(&f16::from_f32(rgb[c]).to_le_bytes());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 /// Frame-level film grain, shared with the `svg` leaf routine: a small noise
 /// canvas indexed by the output frame, scaled up without smoothing and blended
 /// with `overlay` in linear light. Operates on the RGBA16F linear-light frame;
@@ -2611,6 +2735,74 @@ mod tests {
             decoded_reference, decoded_fast,
             "decoded hand-off pixels must be identical"
         );
+    }
+
+    fn post_frame(width: u32, height: u32, px: impl Fn(u32, u32) -> [f32; 4]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                for v in px(x, y) {
+                    bytes.extend_from_slice(&f16::from_f32(v).to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    fn post_px(bytes: &[u8], width: u32, x: u32, y: u32) -> [f32; 4] {
+        let i = (y * width + x) as usize * 8;
+        [0, 1, 2, 3].map(|c| f16::from_le_bytes([bytes[i + c * 2], bytes[i + c * 2 + 1]]).to_f32())
+    }
+
+    #[test]
+    fn frame_post_zero_is_identity_and_vignette_darkens_corners_only() {
+        let (w, h) = (16u32, 16u32);
+        let flat = post_frame(w, h, |_, _| [0.5, 0.5, 0.5, 1.0]);
+        let zero = json!({"vignette":{"strength":0},"chromaticAberration":{"amount":0}});
+        assert_eq!(apply_frame_post(flat.clone(), &zero, w, h).unwrap(), flat);
+        let vig = json!({"vignette":{"strength":1,"start":0.5,"color":"#000000"}});
+        let out = apply_frame_post(flat, &vig, w, h).unwrap();
+        let center = post_px(&out, w, 8, 8);
+        let corner = post_px(&out, w, 0, 0);
+        assert!((center[0] - 0.5).abs() < 0.01, "center {center:?}");
+        assert!(corner[0] < 0.1, "corner {corner:?}");
+        assert_eq!(corner[3], 1.0);
+    }
+
+    #[test]
+    fn frame_post_aberration_shifts_edge_channels_opposite() {
+        let (w, h) = (32u32, 16u32);
+        // White right of a vertical edge placed away from the center, where
+        // the radial offset is large enough to sample across the edge.
+        let frame = post_frame(w, h, |x, _| {
+            let v = if x >= 24 { 1.0 } else { 0.0 };
+            [v, v, v, 1.0]
+        });
+        let post = json!({"chromaticAberration":{"amount":6}});
+        let out = apply_frame_post(frame, &post, w, h).unwrap();
+        // The red sample lands right of the edge while the blue sample lands
+        // left of it, so red rises first at this pixel.
+        let edge = post_px(&out, w, 25, 8);
+        let interior = post_px(&out, w, 28, 8);
+        assert!(edge[0] > 0.9 && edge[2] < 0.1, "edge fringe {edge:?}");
+        assert!(interior[0] > 0.9 && interior[2] > 0.9, "interior {interior:?}");
+    }
+
+    #[test]
+    fn frame_post_rejects_hostile_parameters() {
+        let flat = post_frame(4, 4, |_, _| [0.5, 0.5, 0.5, 1.0]);
+        for post in [
+            json!({"chromaticAberration":{"amount":65}}),
+            json!({"chromaticAberration":{"amount":-1}}),
+            json!({"vignette":{"strength":2}}),
+            json!({"vignette":{"start":1}}),
+            json!({"vignette":{"color":"red"}}),
+            json!({"vignette":{"unknown":1}}),
+            json!({"bloom":{}}),
+            json!({"vignette":null}),
+        ] {
+            assert!(apply_frame_post(flat.clone(), &post, 4, 4).is_err(), "{post}");
+        }
     }
 
     #[test]
