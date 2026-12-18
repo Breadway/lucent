@@ -2,7 +2,20 @@ export type Compatibility = "browser-only" | "portable" | "native-only";
 export interface Node {
   type: string;
   children?: Node[];
+  /** Sharp clip rect [x, y, width, height] in design px, applied to this node subtree. */
+  clip?: [number, number, number, number];
+  /** Gaussian sigma in design px (0 to 128) feathering the clip edge. Requires clip. Needs the "clip-feather" capability. */
+  clipFeather?: number;
   [key: string]: unknown;
+}
+export interface LeafShadow {
+  /** Shadow color as #rrggbb or #rrggbbaa. Default "#000000". */
+  color?: string;
+  /** Gaussian sigma in design px (0 to 128, default 0). Needs the "shadows" capability. */
+  blur?: number;
+  /** Shadow offset in design px (default 0, magnitude at most 4096). */
+  offsetX?: number;
+  offsetY?: number;
 }
 export interface Dependency {
   path: string;
@@ -143,6 +156,11 @@ export interface ShapeProps {
    * Needs the "blur" capability. Rect, circle and path leaves only.
    */
   blur?: number;
+  /**
+   * Drop shadow drawn behind the leaf from its own alpha. Needs the "shadows"
+   * capability. Rect, circle and path leaves only.
+   */
+  shadow?: LeafShadow;
   [key: string]: unknown;
 }
 export type BlendMode = "normal" | "lighter";
