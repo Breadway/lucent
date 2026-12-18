@@ -139,6 +139,8 @@ export class GraphRenderer {
         visit(child, [...parents, { ...n, type: "group" }]);
     };
     visit(graph, []);
+    // Frame stage order: bloom first, then frame post, then grain.
+    if (graph.bloom) this.compositor.bloom(graph.bloom);
     if (graph.post) this.compositor.post(graph.post);
     if (graph.grain) this.compositor.grain(graph.grain);
     c.resetTransform();

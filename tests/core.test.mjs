@@ -50,6 +50,23 @@ test("frame grain uses output frame index and validates bounded parameters", () 
   assert.throws(() => defineFilm({ grain: { seed: 1, width: 5000 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
   assert.throws(() => defineFilm({ grain: { seed: 1, opacity: 0 / 0 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
 });
+test("frame bloom validates bounded parameters, fills defaults and requires frame-bloom", () => {
+  const film = defineFilm({
+    bloom: {},
+    scenes: [{ id: "b", duration: 1, frame: () => ({ type: "rect" }) }],
+  });
+  assert.deepEqual(frameGraph(film, 0, 30).bloom, { threshold: 0.75, strength: 0.6, radius: 16 });
+  assert.ok(film.scenes[0].requires.includes("frame-bloom"));
+  const bad = (bloom) => () =>
+    defineFilm({ bloom, scenes: [{ id: "b", duration: 1, frame() {} }] });
+  assert.throws(bad({ threshold: 2 }), /bloom/);
+  assert.throws(bad({ strength: -1 }), /bloom/);
+  assert.throws(bad({ strength: 5 }), /bloom/);
+  assert.throws(bad({ radius: 65 }), /bloom/);
+  assert.throws(bad({ radius: "16" }), /bloom/);
+  assert.throws(bad({ unknown: 1 }), /bloom/);
+  assert.throws(bad(null), /bloom/);
+});
 test("frame post validates bounded parameters, fills defaults and requires frame-post", () => {
   const film = defineFilm({
     post: { vignette: {}, chromaticAberration: {} },

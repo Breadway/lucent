@@ -33,6 +33,14 @@ export interface Scene {
     context: { time: number; scene: Scene; random: () => number },
   ) => Node | Node[];
 }
+export interface FrameBloom {
+  /** Luminance threshold in [0, 1] for the bright pass soft knee. Default 0.75. */
+  threshold?: number;
+  /** Additive strength of the blurred bright pass, in [0, 4]. Default 0.6. Zero is a bypass. */
+  strength?: number;
+  /** Gaussian sigma in output pixels, in [0, 64]. Default 16. Applied at quarter resolution. */
+  radius?: number;
+}
 export interface FrameVignette {
   /** Darkening strength at the corners, in [0, 1]. Default 0.4. */
   strength?: number;
@@ -56,7 +64,9 @@ export interface Film {
   seed?: number;
   background?: string;
   grain?: { seed: number; opacity?: number; width?: number; height?: number };
-  /** Frame level post stack applied after compositing. Needs the "frame-post" capability. */
+  /** Frame level bloom post effect. Needs the "frame-bloom" capability. Runs before frame post. */
+  bloom?: FrameBloom;
+  /** Frame level post stack applied after compositing and after bloom. Needs the "frame-post" capability. */
   post?: FramePost;
 }
 

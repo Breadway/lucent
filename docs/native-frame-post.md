@@ -2,12 +2,18 @@
 
 A film may declare `post` with `vignette` and/or `chromaticAberration`. Scenes in
 such a film require the `frame-post` capability, which the SDK adds automatically.
-The post stack runs once on the composited frame, after every scene layer, in
-linear light, before frame grain and before sRGB encoding. It is a fullscreen
-stage: it never enters the per-leaf region path, so leaf bounding boxes and the
-region bounded raster work are unaffected.
+The post stack runs once on the composited frame, after every scene layer and
+after bloom, in linear light, before frame grain and before sRGB encoding. It
+is a fullscreen stage: it never enters the per-leaf region path, so leaf
+bounding boxes and the region bounded raster work are unaffected.
 
-Order inside the stack: chromatic aberration first, then vignette, then grain.
+Overall frame stage order is bloom first, then frame post, then grain. Bloom
+is additive glow computed on the composited high dynamic range frame. This
+stack then applies to the final image including the bloom, so aberration
+fringing and vignette falloff affect the glow like any other light. Grain
+remains last. Order inside this stack: chromatic aberration first, then
+vignette. Zero amount and zero strength keep their exact bypass behaviour in
+this order on both backends.
 
 ## Vignette
 
