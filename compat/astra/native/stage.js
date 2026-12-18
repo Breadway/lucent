@@ -41,6 +41,25 @@ const DEFS = `<defs>
  * fits; a line always holds at least one word however wide it is. Exported so
  * the boundary behaviour can be locked down without a film.
  */
+/**
+ * The 1/64px rounding model for caption word and space widths: words to
+ * nearest, spaces up. Chrome lays inline boxes out in 1/64px units; this
+ * pairing matches it where the alternatives do not. Validated over the full
+ * edu-native caption corpus (326 captions) against Chrome line breaks
+ * (LUCENT-41): zero divergent captions, including the four lines landing
+ * within 0.5px of the 1310px content width; the unquantized-float model and
+ * round/round spaces each diverge on one of those captions, and rounding
+ * words up diverges on another. Exported for the boundary tests in
+ * tests/svg-native.test.mjs, which pin those four captions by their measured
+ * raw widths.
+ */
+export function captionQuantizedWidths(rawWordWidths, rawSpaceWidth) {
+  return {
+    widths: rawWordWidths.map((w) => Math.round(w * 64) / 64),
+    space: Math.ceil(rawSpaceWidth * 64 - 1e-6) / 64,
+  };
+}
+
 export function captionLineBreaks(widths, space, maxContent) {
   const lines = [[]];
   let width = 0;
@@ -475,12 +494,13 @@ export class Stage {
       return { w, h };
     });
     const style = { weight: cssWeight(560), size: 34, ls: -0.408 };
-    // Chrome lays inline boxes out in 1/64px units. Matching two captions whose lines land within
-    // a third of a pixel of the box width (one fits, one does not) is consistent with the
-    // between-word spaces being rounded up and the words themselves to nearest.
-    const space = Math.ceil(measure(" ", style) * 64 - 1e-6) / 64;
-    words.forEach((word) => {
-      word.width = Math.round(measure(word.w, style) * 64) / 64;
+    // 1/64px quantisation per captionQuantizedWidths (corpus-validated).
+    const { widths: quantized, space } = captionQuantizedWidths(
+      words.map((word) => measure(word.w, style)),
+      measure(" ", style),
+    );
+    words.forEach((word, i) => {
+      word.width = quantized[i];
     });
 
     // greedy line breaking inside the 1380px max-width box (1px border + 34px padding)

@@ -10,6 +10,7 @@ import { openNative } from "../src/native.mjs";
 import {
   Stage,
   captionLineBreaks,
+  captionQuantizedWidths,
 } from "../compat/astra/native/stage.js";
 import {
   Element,
@@ -171,6 +172,50 @@ test("caption line breaking: exact fits stay, one unit over wraps", () => {
   // A word wider than the box still gets its own line, never dropped.
   assert.deepEqual(captionLineBreaks([500, 100], 10, 210), [[0], [1]]);
   assert.deepEqual(captionLineBreaks([], 10, 210), [[]]);
+});
+
+// LUCENT-41: the four edu-native captions whose lines land within 0.5px of
+// the 1310px content width under the current model. Raw widths are the
+// native __measure_text values (Inter 600, 34px, letter-spacing -0.408) for
+// each word in order; expected line lengths are Chrome's (replicated
+// caption DOM, spans per word). Together they discriminate the model
+// families: caption 279 (c15_why) only breaks this way with spaces rounded
+// up, caption 264 (c13_gap) only with words rounded to nearest, and the
+// unquantized float model diverges on 279. Over the full 326-caption corpus
+// this model has zero divergent captions against Chrome.
+test("caption wrap model matches Chrome on the four boundary captions", () => {
+  const RAW_SPACE = 8.158406257629395;
+  const cases = [
+    {
+      name: "c2_ids[2] line 2 fits with 0.20px slack",
+      lengths: [14, 14, 2],
+      raw: [78.686356, 51.768188, 60.019165, 124.60376, 39.317017, 60.317993, 51.768188, 99.495155, 80.479324, 74.675819, 109.204544, 200.000488, 37.384193, 82.537918, 71.580887, 99.744179, 111.246536, 79.407265, 73.158035, 136.189117, 26.759195, 39.509193, 138.895172, 33.10099, 68.319946, 51.768188, 109.529541, 164.361969, 38.071899, 100.69751],
+    },
+    {
+      name: "c6_stack[1] next word overflows by 0.27px",
+      lengths: [13, 10],
+      raw: [81.283241, 106.209229, 72.161942, 31.557047, 67.646317, 41.219154, 105.960205, 217.097565, 54.863117, 96.838905, 71.995926, 128.810989, 31.557047, 96.838905, 127.731888, 81.980507, 78.653152, 59.238892, 139.286575, 81.973465, 60.441242, 206.136017, 200.574493],
+    },
+    {
+      name: "c13_gap[0] line 1 fits with 0.14px slack",
+      lengths: [17, 11, 7],
+      raw: [76.677567, 51.153931, 51.768188, 59.976398, 142.872513, 75.64827, 51.768188, 64.449257, 64.326004, 40.687904, 51.768188, 68.848671, 56.067993, 82.428749, 79.706093, 100.60746, 60.384399, 33.10099, 114.507484, 156.05867, 148.573883, 65.447876, 88.239296, 134.362946, 40.687904, 118.859619, 123.000443, 157.33699, 85.832069, 107.387939, 51.768188, 148.962769, 88.481277, 62.782063, 93.608643],
+    },
+    {
+      name: "c15_why[1] next word overflows by 0.03px only with spaces up",
+      lengths: [18, 13],
+      raw: [51.867798, 78.951981, 76.651405, 98.914101, 67.447098, 20.085367, 52.299438, 28.884195, 19.115437, 79.466629, 33.10099, 51.768188, 100.308632, 60.317993, 56.333618, 51.768188, 86.977577, 80.363113, 68.319946, 82.255692, 51.768188, 91.301025, 96.729736, 82.537918, 97.626221, 51.768188, 106.750038, 62.782063, 65.820145, 52.299438, 74.725624],
+    },
+  ];
+  for (const { name, lengths, raw } of cases) {
+    const { widths, space } = captionQuantizedWidths(raw, RAW_SPACE);
+    const lines = captionLineBreaks(widths, space, 1310);
+    assert.deepEqual(lines.map((l) => l.length), lengths, name);
+  }
+  // The quantisation itself: spaces up, words to nearest.
+  const q = captionQuantizedWidths([10.001, 10.009], 8.158406257629395);
+  assert.equal(q.space, 8.171875);
+  assert.deepEqual(q.widths, [10, 10.015625]);
 });
 
 test("stage seekParts splits blurred transition scenes out of the svg filter", () => {

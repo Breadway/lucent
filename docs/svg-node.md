@@ -73,9 +73,16 @@ Known remaining parity residuals (LUCENT-10): the caption box's
 frame-so-far again, blurred and clipped to the box) was measured at +23% median on steady
 captioned frames for an effect diluted by the box's 0.74 fill opacity, so it wants a
 compositor-level backdrop blur rather than a re-render. Caption wrapping uses an empirical
-1/64px rounding model fitted on two boundary cases; lines landing within about 0.3 px of
-the box width can still wrap differently from Chrome. Both are documented in the stage
-code where they live.
+1/64px rounding model (words to nearest, spaces up) fitted on two boundary cases. The
+model was validated against Chrome over the full edu-native caption corpus (LUCENT-41):
+326 captions, zero divergent line breaks, including the four lines landing within 0.5 px
+of the 1310 px content width (slack 0.14 px to 0.20 px, overflows 0.03 px and 0.27 px).
+The unquantized float model and round-to-nearest spaces each diverge on one of those
+captions, and rounding words up diverges on another, so the current pairing stands; the
+four boundary captions are pinned in tests/svg-native.test.mjs. Per-word shaping widths
+can still differ from Chrome by up to about 0.4 px on individual words (worst corpus
+case "d_k,"), which only matters if such a word lands that close to the box edge; no
+authored caption does. Both residuals are documented in the stage code where they live.
 
 That comparison is now repeatable: `node tools/verify-astra-native.mjs` renders sampled frames
 from every authored scene natively, checks the native timeline against the browser film's, and
