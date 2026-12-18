@@ -3,10 +3,17 @@
 A film may declare `bloom: { threshold?, strength?, radius? }`. Scenes in such a
 film require the `frame-bloom` capability, which the SDK adds automatically.
 Bloom runs once on the composited frame, after every scene layer, in linear
-light, before frame grain and before sRGB encoding. It is a fullscreen post
-stage built from the existing pieces: the bright pass is a threshold, the blur
-is the same separable Gaussian as per-leaf blur, and the composite is additive
-(the `lighter` blend arithmetic) over the frame.
+light, before frame post, before frame grain and before sRGB encoding. It is a
+fullscreen post stage built from the existing pieces: the bright pass is a
+threshold, the blur is the same separable Gaussian as per-leaf blur, and the
+composite is additive (the `lighter` blend arithmetic) over the frame.
+
+Overall frame stage order is bloom first, then frame post, then grain. Bloom
+is additive glow computed on the composited high dynamic range frame. Frame
+post then applies to the final image including the bloom, so aberration
+fringing and vignette falloff affect the glow like any other light. Grain
+remains last. Zero strength bloom keeps its exact bypass behaviour in this
+order on both backends.
 
 ## Parameters
 

@@ -399,16 +399,7 @@ fn blurred_leaf(
         ),
         None => source.fill_path(geometry, paint, FillRule::Winding, at, None),
     }
-    let kernel: Vec<f32> = {
-        // f64 keeps the exponent finite for a sigma that underflows f32 when squared.
-        // Such a sigma collapses to a delta kernel instead of a NaN one.
-        let s = sigma as f64;
-        let w: Vec<f64> = (-radius..=radius)
-            .map(|i| (-((i * i) as f64) / (2. * s * s)).exp())
-            .collect();
-        let total: f64 = w.iter().sum();
-        w.into_iter().map(|x| (x / total) as f32).collect()
-    };
+    let kernel = gaussian_kernel(radius, sigma);
     let round = |x: f32| (x + 0.5).min(255.) as u8;
     let src_px = source.data();
     // Horizontal pass over source rows, for output columns only. Intermediate values are
@@ -468,6 +459,291 @@ fn blurred_leaf(
         out[2] as u32,
         out[3] as u32,
     )))
+}
+/// Normalized Gaussian weights for offsets -radius..=radius at device sigma.
+/// f64 keeps the exponent finite for a sigma that underflows f32 when squared.
+/// Such a sigma collapses to a delta kernel instead of a NaN one.
+fn gaussian_kernel(radius: i64, sigma: f32) -> Vec<f32> {
+    if sigma <= 0. {
+        return vec![1.];
+    }
+    let s = sigma as f64;
+    let w: Vec<f64> = (-radius..=radius)
+        .map(|i| (-((i * i) as f64) / (2. * s * s)).exp())
+        .collect();
+    let total: f64 = w.iter().sum();
+    w.into_iter().map(|x| (x / total) as f32).collect()
+}
+/// A drop shadow declaration on a rect, circle or path leaf. Offsets and blur
+/// sigma are in design px. The silhouette alpha comes from the leaf's own
+/// rastered alpha, so gradient and stroke alpha carry into the shadow.
+struct Shadow {
+    rgba: [u8; 4],
+    sigma: f32,
+    offset: (f32, f32),
+}
+fn shadow_params(n: &Value) -> Result<Option<Shadow>> {
+    match n.get("shadow") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let obj = value.as_object().context("Invalid shadow parameters")?;
+            if obj.keys().any(|k| !["color", "blur", "offsetX", "offsetY"].contains(&k.as_str())) {
+                bail!("Invalid shadow parameters");
+            }
+            let text = obj.get("color").and_then(Value::as_str).unwrap_or("#000000");
+            let rgba = color(text).map_err(|_| anyhow::anyhow!("Invalid shadow parameters"))?;
+            let blur = obj.get("blur").and_then(Value::as_f64).unwrap_or(0.);
+            let offset = |key: &str| obj.get(key).and_then(Value::as_f64).unwrap_or(0.);
+            let (ox, oy) = (offset("offsetX"), offset("offsetY"));
+            if !blur.is_finite()
+                || !(0.0..=MAX_BLUR_SIGMA as f64).contains(&blur)
+                || !ox.is_finite()
+                || ox.abs() > 4096.
+                || !oy.is_finite()
+                || oy.abs() > 4096.
+            {
+                bail!("Invalid shadow parameters");
+            }
+            let sigma = blur as f32;
+            // A positive f64 below the smallest positive f32 narrows to zero: no blur.
+            Ok(Some(Shadow {
+                rgba,
+                sigma,
+                offset: (ox as f32, oy as f32),
+            }))
+        }
+    }
+}
+/// Unclamped device box a leaf geometry can draw into, with the same padding
+/// blurred_leaf uses. Shadow sampling reads only this box of the scratch.
+fn geometry_source_box(
+    geometry: &tiny_skia::Path,
+    stroke: Option<f32>,
+    transform: Transform,
+) -> Option<[i64; 4]> {
+    let scale = max_scale(transform);
+    let pad = match stroke {
+        Some(w) => 2. + 2. * w * scale,
+        None => 2.,
+    };
+    let bounds = geometry.bounds().transform(transform)?;
+    let whole = |v: f32| v.clamp(-1e9, 1e9);
+    Some([
+        whole(bounds.left() - pad).floor() as i64,
+        whole(bounds.top() - pad).floor() as i64,
+        whole(bounds.right() + pad).ceil() as i64,
+        whole(bounds.bottom() + pad).ceil() as i64,
+    ])
+}
+/// Builds the premultiplied sRGB shadow layer for a leaf already rastered into
+/// a full frame. Alpha is the leaf alpha shifted by the rounded device offset
+/// and blurred with the shadow sigma, tinted by the shadow color, and masked.
+/// Returns the layer bytes packed by region row and the region inside the frame.
+fn shadow_layer(
+    source: &[u8],
+    width: u32,
+    height: u32,
+    source_box: [i64; 4],
+    shadow: &Shadow,
+    transform: Transform,
+    mask: Option<&Mask>,
+) -> Result<Option<(Vec<u8>, Region)>> {
+    let scale = max_scale(transform);
+    if !(scale.is_finite() && scale > 0.) {
+        return Ok(None);
+    }
+    let sigma = shadow.sigma * scale;
+    let radius = (3. * sigma).ceil() as i64;
+    if radius > MAX_BLUR_RADIUS {
+        bail!("shadow radius {radius}px exceeds the {MAX_BLUR_RADIUS}px limit");
+    }
+    let mut origin = tiny_skia::Point::from_xy(0., 0.);
+    let mut shifted = tiny_skia::Point::from_xy(shadow.offset.0, shadow.offset.1);
+    transform.map_point(&mut origin);
+    transform.map_point(&mut shifted);
+    let ox = (shifted.x - origin.x).round() as i64;
+    let oy = (shifted.y - origin.y).round() as i64;
+    let out = [
+        (source_box[0] + ox - radius).max(0),
+        (source_box[1] + oy - radius).max(0),
+        (source_box[2] + ox + radius).min(width as i64),
+        (source_box[3] + oy + radius).min(height as i64),
+    ];
+    if out[2] <= out[0] || out[3] <= out[1] {
+        return Ok(None);
+    }
+    let (ow, oh) = ((out[2] - out[0]) as usize, (out[3] - out[1]) as usize);
+    // Horizontal pass rows: source alpha rows the vertical pass can reach.
+    let rows = [
+        (out[1] - oy - radius).max(0),
+        (out[3] - oy + radius).min(height as i64),
+    ];
+    if rows[1] <= rows[0] {
+        return Ok(None);
+    }
+    let rh = (rows[1] - rows[0]) as usize;
+    let taps = 2 * radius as usize + 1;
+    let work = ((ow * rh + ow * oh) * taps * 4) as u64;
+    if work > MAX_BLUR_WORK {
+        bail!("shadow needs {work} channel taps, above the {MAX_BLUR_WORK} limit; reduce the shadow blur or the leaf size");
+    }
+    let kernel = gaussian_kernel(radius, sigma);
+    let stride = width as usize * 4;
+    let mut mid = vec![0f32; ow * rh];
+    for (row, sy) in (rows[0]..rows[1]).enumerate() {
+        for x in 0..ow {
+            let cx = out[0] + x as i64 - ox;
+            let mut acc = 0f32;
+            for (j, w) in kernel.iter().enumerate() {
+                let sx = cx + j as i64 - radius;
+                if sx < 0 || sx >= width as i64 {
+                    continue;
+                }
+                acc += w * source[sy as usize * stride + sx as usize * 4 + 3] as f32;
+            }
+            mid[row * ow + x] = acc;
+        }
+    }
+    let round = |x: f32| x.clamp(0., 255.).round();
+    let mut layer = vec![0u8; ow * oh * 4];
+    let alpha_factor = shadow.rgba[3] as f32 / 255.;
+    for y in 0..oh {
+        let cy = out[1] + y as i64;
+        for x in 0..ow {
+            let cx = out[0] + x as i64;
+            let mut acc = 0f32;
+            for (k, w) in kernel.iter().enumerate() {
+                let sy = cy - oy + k as i64 - radius;
+                if sy < rows[0] || sy >= rows[1] {
+                    continue;
+                }
+                acc += w * mid[(sy - rows[0]) as usize * ow + x];
+            }
+            let m = mask.map_or(1., |m| m.data()[cy as usize * width as usize + cx as usize] as f32 / 255.);
+            let a = round(acc * alpha_factor * m);
+            let o = (y * ow + x) * 4;
+            layer[o + 3] = a as u8;
+            for c in 0..3 {
+                layer[o + c] = round(shadow.rgba[c] as f32 * acc * alpha_factor * m / 255.).min(a) as u8;
+            }
+        }
+    }
+    Ok(Some((
+        layer,
+        (out[0] as u32, out[1] as u32, out[2] as u32, out[3] as u32),
+    )))
+}
+/// Composites a premultiplied shadow layer behind the leaf pixels already in
+/// the scratch pixmap: final = leaf over shadow, per pixel.
+fn underlay_shadow(pix: &mut Pixmap, layer: &[u8], region: Region) {
+    let (left, top, right, bottom) = region;
+    let (ow, width) = ((right - left) as usize, pix.width() as usize);
+    for (row, y) in (top..bottom).enumerate() {
+        for x in 0..ow {
+            let d = (y as usize * width + left as usize + x) * 4;
+            let s = (row * ow + x) * 4;
+            let inv = (255. - pix.data()[d + 3] as f32) / 255.;
+            let data = &mut pix.data_mut()[d..d + 4];
+            for c in 0..4 {
+                data[c] = (data[c] as f32 + layer[s + c] as f32 * inv).round().min(255.) as u8;
+            }
+        }
+    }
+}
+/// Multiplies a scratch region by a clip mask, keeping premultiplied pixels valid.
+fn apply_mask_region(pix: &mut Pixmap, region: Region, mask: &Mask) {
+    let (left, top, right, bottom) = region;
+    let width = pix.width() as usize;
+    let round = |x: f32| (x + 0.5).min(255.) as u8;
+    let data = pix.data_mut();
+    for y in top as usize..bottom as usize {
+        for x in left as usize..right as usize {
+            let m = mask.data()[y * width + x] as f32 / 255.;
+            if m >= 1. {
+                continue;
+            }
+            let o = (y * width + x) * 4;
+            let a = round(data[o + 3] as f32 * m);
+            data[o + 3] = a;
+            for c in 0..3 {
+                data[o + c] = round(data[o + c] as f32 * m).min(a);
+            }
+        }
+    }
+}
+/// Gaussian sigma in design px for `clipFeather`. Absent, null or zero is a sharp clip.
+fn clip_feather_sigma(n: &Value) -> Result<f32> {
+    match &n["clipFeather"] {
+        Value::Null => Ok(0.),
+        value => {
+            let sigma = value.as_f64().context("clipFeather must be a number of design px")?;
+            if !sigma.is_finite() || !(0.0..=MAX_BLUR_SIGMA as f64).contains(&sigma) {
+                bail!("clipFeather must be between 0 and {MAX_BLUR_SIGMA} design px, got {sigma}");
+            }
+            Ok(sigma as f32)
+        }
+    }
+}
+/// Blurs a single channel feather mask inside a frame-clamped region with a
+/// separable Gaussian. Weights renormalize at frame edges so a clip rect that
+/// extends offscreen keeps full alpha on the visible edge texels.
+fn feather_mask(mask: &mut Mask, region: [i64; 4], radius: i64, sigma: f32, width: u32, height: u32) -> Result<()> {
+    let (ow, oh) = ((region[2] - region[0]) as usize, (region[3] - region[1]) as usize);
+    if ow == 0 || oh == 0 || radius == 0 {
+        return Ok(());
+    }
+    let taps = 2 * radius as usize + 1;
+    // Horizontal pass rows: source rows the vertical pass can reach.
+    let rows = [
+        (region[1] - radius).max(0),
+        (region[3] + radius).min(height as i64),
+    ];
+    let rh = (rows[1] - rows[0]) as usize;
+    let work = ((ow * rh + ow * oh) * taps) as u64;
+    if work > MAX_BLUR_WORK {
+        bail!("feathered clip needs {work} channel taps, above the {MAX_BLUR_WORK} limit; reduce clipFeather or the clip size");
+    }
+    let stride = width as usize;
+    let kernel = gaussian_kernel(radius, sigma);
+    let mut mid = vec![0f32; ow * rh];
+    {
+        let data = mask.data();
+        for (row, fy) in (rows[0]..rows[1]).enumerate() {
+            for x in 0..ow {
+                let fx = region[0] + x as i64;
+                let mut acc = 0f32;
+                let mut sum = 0f32;
+                for (j, w) in kernel.iter().enumerate() {
+                    let sx = fx + j as i64 - radius;
+                    if sx < 0 || sx >= width as i64 {
+                        continue;
+                    }
+                    sum += w;
+                    acc += w * data[fy as usize * stride + sx as usize] as f32;
+                }
+                mid[row * ow + x] = if sum > 0. { acc / sum } else { 0. };
+            }
+        }
+    }
+    let data = mask.data_mut();
+    for y in 0..oh {
+        for x in 0..ow {
+            let fy = region[1] + y as i64;
+            let mut acc = 0f32;
+            let mut sum = 0f32;
+            for (k, w) in kernel.iter().enumerate() {
+                let sy = fy + k as i64 - radius;
+                if sy < rows[0] || sy >= rows[1] {
+                    continue;
+                }
+                sum += w;
+                acc += w * mid[(sy - rows[0]) as usize * ow + x];
+            }
+            let v = if sum > 0. { acc / sum } else { 0. };
+            data[fy as usize * stride + (region[0] + x as i64) as usize] = v.clamp(0., 255.).round() as u8;
+        }
+    }
+    Ok(())
 }
 /// Per-leaf compositing modes. A closed set: each variant has one fixed-function
 /// pipeline, built once. `screen` and `multiply` are deferred, not impossible: screen is
@@ -733,7 +1009,7 @@ impl Gpu {
                 },
             );
             let hardware = !matches!(adapter_info.device_type, wgpu::DeviceType::Cpu);
-            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
+            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur","shadows","clip-feather","frame-post"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
             Ok(Self {
                 device,
                 queue,
@@ -1255,6 +1531,10 @@ impl Renderer {
             );
         let opacity = opacity * v(n, "opacity", 1.);
         let mut mask = mask;
+        let feather = clip_feather_sigma(n)?;
+        if feather > 0. && n["clip"].is_null() {
+            bail!("clipFeather requires clip on the same node");
+        }
         if let Some(clip) = n["clip"].as_array() {
             if clip.len() != 4 {
                 bail!("clip needs x,y,width,height");
@@ -1267,12 +1547,37 @@ impl Renderer {
             )
             .context("Invalid clip")?;
             let path = PathBuilder::from_rect(rect);
+            let mut rect_mask = Mask::new(width, height).context("mask allocation")?;
+            rect_mask.fill_path(&path, FillRule::Winding, true, transform);
+            if feather > 0. {
+                let scale = max_scale(transform);
+                if scale.is_finite() && scale > 0. {
+                    let sigma = feather * scale;
+                    let radius = (3. * sigma).ceil() as i64;
+                    if radius > MAX_BLUR_RADIUS {
+                        bail!("clipFeather radius {radius}px exceeds the {MAX_BLUR_RADIUS}px limit");
+                    }
+                    if let Some(bounds) = rect.transform(transform) {
+                        let whole = |v: f32| v.clamp(-1e9, 1e9);
+                        let region = [
+                            (whole(bounds.left()).floor() as i64 - radius).max(0),
+                            (whole(bounds.top()).floor() as i64 - radius).max(0),
+                            (whole(bounds.right()).ceil() as i64 + radius).min(width as i64),
+                            (whole(bounds.bottom()).ceil() as i64 + radius).min(height as i64),
+                        ];
+                        feather_mask(&mut rect_mask, region, radius, sigma, width, height)?;
+                    }
+                }
+            }
             if let Some(m) = &mut mask {
-                Rc::make_mut(m).intersect_path(&path, FillRule::Winding, true, transform);
+                // Intersect by coverage multiply, so an earlier feathered mask
+                // keeps its softer edge instead of being blurred again.
+                let dst = Rc::make_mut(m).data_mut();
+                for (d, s) in dst.iter_mut().zip(rect_mask.data().iter()) {
+                    *d = ((*d as u32 * *s as u32 + 127) / 255) as u8;
+                }
             } else {
-                let mut m = Mask::new(width, height).context("mask allocation")?;
-                m.fill_path(&path, FillRule::Winding, true, transform);
-                mask = Some(Rc::new(m));
+                mask = Some(Rc::new(rect_mask));
             }
         }
         let kind = n["type"].as_str().unwrap_or("group");
@@ -1287,7 +1592,11 @@ impl Renderer {
         if !n["blur"].is_null() && !matches!(kind, "rect" | "circle" | "path") {
             bail!("blur applies to rect, circle and path leaves only; a {kind} node cannot set it");
         }
+        if !n["shadow"].is_null() && !matches!(kind, "rect" | "circle" | "path") {
+            bail!("shadow applies to rect, circle and path leaves only; a {kind} node cannot set it");
+        }
         let blur = blur_sigma(n)?;
+        let shadow = shadow_params(n)?;
         if !["group", "camera"].contains(&kind) {
             if kind == "shader" {
                 self.gpu.effect(
@@ -1352,6 +1661,57 @@ impl Renderer {
                     let stroke_width = (kind == "path" && n["stroke"].as_bool().unwrap_or(false))
                         .then(|| v(n, "strokeWidth", 1.));
                     let geometry = leaf_geometry(n, kind)?;
+                    let mut shadow_layer_data = None;
+                    if let Some(sh) = &shadow {
+                        // The shadow silhouette comes from the unblurred leaf
+                        // alpha, so raster the geometry once without a mask,
+                        // derive the layer, then clear before blurred_leaf draws
+                        // the leaf itself into the same scratch.
+                        match stroke_width {
+                            Some(w) => pix.stroke_path(
+                                &geometry,
+                                &paint,
+                                &Stroke {
+                                    width: w,
+                                    ..Default::default()
+                                },
+                                transform,
+                                None,
+                            ),
+                            None => pix.fill_path(
+                                &geometry,
+                                &paint,
+                                FillRule::Winding,
+                                transform,
+                                None,
+                            ),
+                        }
+                        if let Some(source_box) =
+                            geometry_source_box(&geometry, stroke_width, transform)
+                        {
+                            shadow_layer_data = shadow_layer(
+                                pix.data(),
+                                width,
+                                height,
+                                source_box,
+                                sh,
+                                transform,
+                                mask.as_deref(),
+                            )?;
+                            let (x0, y0) = (source_box[0].max(0), source_box[1].max(0));
+                            let (x1, y1) = (
+                                source_box[2].min(width as i64),
+                                source_box[3].min(height as i64),
+                            );
+                            let stride = width as usize * 4;
+                            let data = pix.data_mut();
+                            for yy in y0..y1 {
+                                data[yy as usize * stride + x0 as usize * 4
+                                    ..yy as usize * stride + x1 as usize * 4]
+                                    .fill(0);
+                            }
+                        }
+                    }
                     region = blurred_leaf(
                         &mut pix,
                         &geometry,
@@ -1361,12 +1721,20 @@ impl Renderer {
                         sigma,
                         mask.as_deref(),
                     )?;
+                    if let Some((layer, sregion)) = &shadow_layer_data {
+                        underlay_shadow(&mut pix, layer, *sregion);
+                        region = union(region, Some(*sregion));
+                    }
                 } else {
+                // With a shadow, the leaf raster stays unmasked so the shadow
+                // silhouette follows the full leaf alpha. The clip mask is
+                // applied to leaf and shadow together below.
+                let raster_mask = if shadow.is_some() { None } else { mask.as_deref() };
                 match kind {
                     "rect" => {
                         let r = Rect::from_xywh(x, y, v(n, "width", 0.), v(n, "height", 0.))
                             .context("Invalid rectangle")?;
-                        pix.fill_rect(r, &paint, transform, mask.as_deref());
+                        pix.fill_rect(r, &paint, transform, raster_mask);
                         region = r
                             .transform(transform)
                             .and_then(|b| region_of(b, 2., width, height));
@@ -1374,7 +1742,7 @@ impl Renderer {
                     "circle" => {
                         let p = PathBuilder::from_circle(x, y, v(n, "radius", 0.))
                             .context("Invalid circle")?;
-                        pix.fill_path(&p, &paint, FillRule::Winding, transform, mask.as_deref());
+                        pix.fill_path(&p, &paint, FillRule::Winding, transform, raster_mask);
                         region = p
                             .bounds()
                             .transform(transform)
@@ -1403,7 +1771,7 @@ impl Renderer {
                                     ..Default::default()
                                 },
                                 transform,
-                                mask.as_deref(),
+                                raster_mask,
                             );
                         } else {
                             pix.fill_path(
@@ -1411,7 +1779,7 @@ impl Renderer {
                                 &paint,
                                 FillRule::Winding,
                                 transform,
-                                mask.as_deref(),
+                                raster_mask,
                             );
                         }
                     }
@@ -1630,6 +1998,28 @@ impl Renderer {
                     }
                     other => bail!("Unsupported native operation {other}"),
                 }
+                if let Some(sh) = &shadow {
+                    let stroke_width = (kind == "path" && n["stroke"].as_bool().unwrap_or(false))
+                        .then(|| v(n, "strokeWidth", 1.));
+                    let geometry = leaf_geometry(n, kind)?;
+                    if let Some(source_box) = geometry_source_box(&geometry, stroke_width, transform) {
+                        if let Some((layer, sregion)) = shadow_layer(
+                            pix.data(),
+                            width,
+                            height,
+                            source_box,
+                            sh,
+                            transform,
+                            mask.as_deref(),
+                        )? {
+                            underlay_shadow(&mut pix, &layer, sregion);
+                            region = union(region, Some(sregion));
+                            if let (Some(m), Some(r)) = (&mask, region) {
+                                apply_mask_region(&mut pix, r, m);
+                            }
+                        }
+                    }
+                }
                 }
                 self.prof.add(
                     if kind == "text" {
@@ -1746,8 +2136,13 @@ impl Renderer {
         let t_read = Instant::now();
         let bytes = self.gpu.read(&target, 8)?;
         self.prof.add("readback", t_read);
+        // Frame stage order: bloom first, then frame post, then grain.
         let bytes = match graph.get("bloom") {
             Some(bloom) if !bloom.is_null() => apply_frame_bloom(bytes, bloom, width, height)?,
+            _ => bytes,
+        };
+        let bytes = match graph.get("post") {
+            Some(post) if !post.is_null() => apply_frame_post(bytes, post, width, height)?,
             _ => bytes,
         };
         if let Some(grain) = graph.get("grain") {
@@ -1853,7 +2248,7 @@ impl Renderer {
 /// Frame-level bloom: bright pass with a soft luminance knee, separable
 /// Gaussian blur at quarter resolution, bilinear upsample, then additive
 /// composite over the linear frame. Operates once on the composited
-/// RGBA16F frame before frame grain and sRGB encoding; alpha is untouched
+/// RGBA16F frame before frame post, frame grain and sRGB encoding; alpha is untouched
 /// and results are not clamped here (encoding clamps). Strength 0 returns
 /// the input bytes unchanged after validation.
 fn apply_frame_bloom(
@@ -2000,6 +2395,127 @@ fn apply_frame_bloom(
             for c in 0..3 {
                 let v = decode(&bytes, x, y)[c] + bloom_rgb[c] * strength;
                 bytes[i + c * 2..i + c * 2 + 2].copy_from_slice(&f16::from_f32(v).to_le_bytes());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// Frame-level post stack: chromatic aberration, then vignette. Runs after
+/// bloom and before frame grain. Operates once
+/// on the composited linear-light RGBA16F frame, before frame grain and before
+/// sRGB encoding. Alpha is untouched. Distance is measured from the frame
+/// center in texel space, normalized so a corner texel is near 1. Aberration
+/// samples red and blue at plus and minus a radial offset of `amount` pixels
+/// scaled by distance squared, with green sampled at the center. Vignette
+/// mixes toward its color by `strength` times a smoothstep from `start` to the
+/// corner distance. Zero amount and zero strength return the input unchanged
+/// after validation.
+fn apply_frame_post(
+    mut bytes: Vec<u8>,
+    post: &Value,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>> {
+    let invalid = || anyhow::anyhow!("Invalid frame post parameters");
+    let obj = post.as_object().ok_or_else(invalid)?;
+    if obj.keys().any(|k| k != "vignette" && k != "chromaticAberration") {
+        return Err(invalid());
+    }
+    let mut amount = 0.0f32;
+    if let Some(c) = obj.get("chromaticAberration") {
+        let c = c.as_object().ok_or_else(invalid)?;
+        if c.keys().any(|k| k != "amount") {
+            return Err(invalid());
+        }
+        let a = c.get("amount").and_then(Value::as_f64).unwrap_or(4.0);
+        if !a.is_finite() || !(0.0..=64.0).contains(&a) {
+            return Err(invalid());
+        }
+        amount = a as f32;
+    }
+    let mut vignette: Option<(f32, f32, [f32; 3])> = None;
+    if let Some(v) = obj.get("vignette") {
+        let v = v.as_object().ok_or_else(invalid)?;
+        if v.keys().any(|k| !["strength", "start", "color"].contains(&k.as_str())) {
+            return Err(invalid());
+        }
+        let strength = v.get("strength").and_then(Value::as_f64).unwrap_or(0.4);
+        let start = v.get("start").and_then(Value::as_f64).unwrap_or(0.55);
+        let color_str = v.get("color").and_then(Value::as_str).unwrap_or("#000000");
+        if !strength.is_finite()
+            || !(0.0..=1.0).contains(&strength)
+            || !start.is_finite()
+            || start < 0.0
+            || start >= 1.0
+            || color_str.len() != 7
+        {
+            return Err(invalid());
+        }
+        let rgb8 = color(color_str).map_err(|_| invalid())?;
+        vignette = Some((
+            strength as f32,
+            start as f32,
+            [0, 1, 2].map(|i| linear(rgb8[i] as f32 / 255.0)),
+        ));
+    }
+    let strength = vignette.map(|v| v.0).unwrap_or(0.0);
+    if amount == 0.0 && strength == 0.0 {
+        return Ok(bytes);
+    }
+    let (w, h) = (width as f32, height as f32);
+    let aspect = w / h;
+    let denom = (aspect * aspect + 1.0).sqrt();
+    let src = if amount > 0.0 { bytes.clone() } else { Vec::new() };
+    let sample = |data: &[u8], x: i32, y: i32, c: usize| -> f32 {
+        let x = x.clamp(0, width as i32 - 1) as usize;
+        let y = y.clamp(0, height as i32 - 1) as usize;
+        let i = (y * width as usize + x) * 8 + c * 2;
+        f16::from_le_bytes([data[i], data[i + 1]]).to_f32()
+    };
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let dx = x as f32 + 0.5 - w / 2.0;
+            let dy = y as f32 + 0.5 - h / 2.0;
+            let nx = dx / (w / 2.0);
+            let ny = dy / (h / 2.0);
+            let dist = (((nx * aspect) * (nx * aspect) + ny * ny).sqrt() / denom).min(1.0);
+            let ci = (y as usize * width as usize + x as usize) * 8;
+            let alpha = if amount > 0.0 {
+                sample(&src, x, y, 3)
+            } else {
+                f16::from_le_bytes([bytes[ci + 6], bytes[ci + 7]]).to_f32()
+            };
+            let mut rgb = [0.0f32; 3];
+            if amount > 0.0 {
+                let len = (dx * dx + dy * dy).sqrt();
+                let scale = if len > 0.0 {
+                    amount * dist * dist / len
+                } else {
+                    0.0
+                };
+                let ox = dx * scale;
+                let oy = dy * scale;
+                rgb[0] = sample(&src, (x as f32 + ox).round() as i32, (y as f32 + oy).round() as i32, 0);
+                rgb[1] = sample(&src, x, y, 1);
+                rgb[2] = sample(&src, (x as f32 - ox).round() as i32, (y as f32 - oy).round() as i32, 2);
+            } else {
+                for c in 0..3 {
+                    rgb[c] = f16::from_le_bytes([bytes[ci + c * 2], bytes[ci + c * 2 + 1]]).to_f32();
+                }
+            }
+            if let Some((s, start, color)) = vignette {
+                if s > 0.0 {
+                    let t = ((dist - start) / (1.0 - start)).clamp(0.0, 1.0);
+                    let k = s * t * t * (3.0 - 2.0 * t);
+                    for c in 0..3 {
+                        rgb[c] += (color[c] * alpha - rgb[c]) * k;
+                    }
+                }
+            }
+            for c in 0..3 {
+                bytes[ci + c * 2..ci + c * 2 + 2]
+                    .copy_from_slice(&f16::from_f32(rgb[c]).to_le_bytes());
             }
         }
     }
@@ -2395,6 +2911,10 @@ mod tests {
         bytes
     }
 
+    fn post_frame(width: u32, height: u32, px: impl Fn(u32, u32) -> [f32; 4]) -> Vec<u8> {
+        bloom_frame(width, height, px)
+    }
+
     fn bloom_px(bytes: &[u8], width: u32, x: u32, y: u32) -> [f32; 3] {
         let i = (y * width + x) as usize * 8;
         [0, 1, 2].map(|c| f16::from_le_bytes([bytes[i + c * 2], bytes[i + c * 2 + 1]]).to_f32())
@@ -2444,6 +2964,83 @@ mod tests {
         ] {
             assert!(apply_frame_bloom(frame.clone(), &post, 4, 4).is_err(), "{post}");
         }
+    }
+
+    fn post_px(bytes: &[u8], width: u32, x: u32, y: u32) -> [f32; 4] {
+        let i = (y * width + x) as usize * 8;
+        [0, 1, 2, 3].map(|c| f16::from_le_bytes([bytes[i + c * 2], bytes[i + c * 2 + 1]]).to_f32())
+    }
+
+    #[test]
+    fn frame_post_zero_is_identity_and_vignette_darkens_corners_only() {
+        let (w, h) = (16u32, 16u32);
+        let flat = post_frame(w, h, |_, _| [0.5, 0.5, 0.5, 1.0]);
+        let zero = json!({"vignette":{"strength":0},"chromaticAberration":{"amount":0}});
+        assert_eq!(apply_frame_post(flat.clone(), &zero, w, h).unwrap(), flat);
+        let vig = json!({"vignette":{"strength":1,"start":0.5,"color":"#000000"}});
+        let out = apply_frame_post(flat, &vig, w, h).unwrap();
+        let center = post_px(&out, w, 8, 8);
+        let corner = post_px(&out, w, 0, 0);
+        assert!((center[0] - 0.5).abs() < 0.01, "center {center:?}");
+        assert!(corner[0] < 0.1, "corner {corner:?}");
+        assert_eq!(corner[3], 1.0);
+    }
+
+    #[test]
+    fn frame_post_aberration_shifts_edge_channels_opposite() {
+        let (w, h) = (32u32, 16u32);
+        // White right of a vertical edge placed away from the center, where
+        // the radial offset is large enough to sample across the edge.
+        let frame = post_frame(w, h, |x, _| {
+            let v = if x >= 24 { 1.0 } else { 0.0 };
+            [v, v, v, 1.0]
+        });
+        let post = json!({"chromaticAberration":{"amount":6}});
+        let out = apply_frame_post(frame, &post, w, h).unwrap();
+        // The red sample lands right of the edge while the blue sample lands
+        // left of it, so red rises first at this pixel.
+        let edge = post_px(&out, w, 25, 8);
+        let interior = post_px(&out, w, 28, 8);
+        assert!(edge[0] > 0.9 && edge[2] < 0.1, "edge fringe {edge:?}");
+        assert!(interior[0] > 0.9 && interior[2] > 0.9, "interior {interior:?}");
+    }
+
+    #[test]
+    fn frame_post_rejects_hostile_parameters() {
+        let flat = post_frame(4, 4, |_, _| [0.5, 0.5, 0.5, 1.0]);
+        for post in [
+            json!({"chromaticAberration":{"amount":65}}),
+            json!({"chromaticAberration":{"amount":-1}}),
+            json!({"vignette":{"strength":2}}),
+            json!({"vignette":{"start":1}}),
+            json!({"vignette":{"color":"red"}}),
+            json!({"vignette":{"unknown":1}}),
+            json!({"bloom":{}}),
+            json!({"vignette":null}),
+        ] {
+            assert!(apply_frame_post(flat.clone(), &post, 4, 4).is_err(), "{post}");
+        }
+    }
+
+    #[test]
+    fn feather_mask_softens_only_near_the_edge() {
+        let (w, h) = (64u32, 40u32);
+        let mut mask = Mask::new(w, h).unwrap();
+        let rect = Rect::from_xywh(16., 0., 32., 40.).unwrap();
+        mask.fill_path(
+            &PathBuilder::from_rect(rect),
+            FillRule::Winding,
+            true,
+            Transform::identity(),
+        );
+        feather_mask(&mut mask, [7, 0, 57, 40], 9, 3., w, h).unwrap();
+        let at = |x: u32, y: u32| mask.data()[(y * w + x) as usize] as i32;
+        assert_eq!(at(32, 20), 255);
+        assert_eq!(at(4, 20), 0);
+        let edge = at(16, 20);
+        assert!(edge > 100 && edge < 180, "edge {edge}");
+        assert!(at(13, 20) < edge);
+        assert!(at(13, 20) > 0);
     }
 
     #[test]

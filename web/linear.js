@@ -53,6 +53,7 @@ export class LinearCompositor {
     this.bloomDownProgram = program(`uniform float threshold;void main(){ivec2 size=textureSize(pixels,0);ivec2 base=ivec2(gl_FragCoord.xy)*4;vec3 acc=vec3(0);float count=0.;for(int dy=0;dy<4;dy++)for(int dx=0;dx<4;dx++){ivec2 coord=base+ivec2(dx,dy);if(coord.x>=size.x||coord.y>=size.y)continue;vec3 rgb=texelFetch(pixels,coord,0).rgb;float lum=dot(rgb,vec3(.2126,.7152,.0722));float t=clamp((lum-threshold)/max(1.-threshold,1e-6),0.,1.);float k=t*t*(3.-2.*t);if(threshold>=1.)k=lum>=1.?1.:0.;acc+=rgb*k;count+=1.;}color=vec4(count>0.?acc/count:vec3(0),1.);}`);
     this.bloomBlurProgram = program(`uniform float weights[97];uniform int radius;uniform vec2 direction;void main(){ivec2 size=textureSize(pixels,0);ivec2 base=ivec2(gl_FragCoord.xy);vec3 acc=vec3(0);for(int i=-48;i<=48;i++){if(i<-radius||i>radius)continue;ivec2 coord=clamp(base+ivec2(direction)*i,ivec2(0),size-ivec2(1));acc+=texelFetch(pixels,coord,0).rgb*weights[i+48];}color=vec4(acc,1.);}`);
     this.bloomAddProgram = program(`uniform sampler2D bloomTex;uniform float strength;void main(){vec4 c=texture(pixels,uv);color=vec4(c.rgb+texture(bloomTex,uv).rgb*strength,c.a);}`);
+    this.postProgram = program(`uniform float aberration;uniform float vignetteStrength;uniform float vignetteStart;uniform vec3 vignetteColor;void main(){vec2 centered=uv-.5;float aspect=float(${width})/float(${height});float dist=clamp(length(vec2(centered.x*aspect,centered.y))/length(vec2(aspect,1.0)*.5),0.,1.);vec2 pixvec=vec2(centered.x*float(${width}),centered.y*float(${height}));vec2 dir=pixvec/max(length(pixvec),1e-6);vec2 offsetUv=dir*(aberration*dist*dist)/vec2(float(${width}),float(${height}));vec4 center=texture(pixels,uv);vec3 aberrated=vec3(texture(pixels,uv+offsetUv).r,center.g,texture(pixels,uv-offsetUv).b);float t=clamp((dist-vignetteStart)/max(1.-vignetteStart,1e-6),0.,1.);float k=vignetteStrength*t*t*(3.-2.*t);color=vec4(mix(aberrated,vignetteColor*center.a,k),center.a);}`);
     function texture() {
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -311,6 +312,68 @@ export class LinearCompositor {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.deleteTexture(copy);
     gl.activeTexture(gl.TEXTURE0);
+  }
+  post(post = {}) {
+    const fail = () => { throw Error("Invalid frame post parameters"); };
+    if (!post || typeof post !== "object" || Array.isArray(post)) fail();
+    if (Object.keys(post).some((k) => !["vignette", "chromaticAberration"].includes(k))) fail();
+    let amount = 0, vignette = null;
+    if (post.chromaticAberration !== undefined) {
+      const c = post.chromaticAberration;
+      if (!c || typeof c !== "object" || Array.isArray(c) || Object.keys(c).some((k) => k !== "amount")) fail();
+      amount = c.amount ?? 4;
+      if (!Number.isFinite(amount) || amount < 0 || amount > 64) fail();
+    }
+    if (post.vignette !== undefined) {
+      const v = post.vignette;
+      if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some((k) => !["strength", "start", "color"].includes(k))) fail();
+      const strength = v.strength ?? 0.4, start = v.start ?? 0.55, color = v.color ?? "#000000";
+      if (!Number.isFinite(strength) || strength < 0 || strength > 1 ||
+          !Number.isFinite(start) || start < 0 || start >= 1 ||
+          typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) fail();
+      const rgb = [1, 3, 5].map((i) => linear(parseInt(color.slice(i, i + 2), 16) / 255));
+      vignette = { strength, start, rgb };
+    }
+    if (!amount && (!vignette || !vignette.strength)) return;
+    const { width: w, height: h } = this;
+    if (this.cpu) {
+      const src = this.values.slice(), aspect = w / h, denom = Math.hypot(aspect, 1);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dx = x + 0.5 - w / 2, dy = y + 0.5 - h / 2;
+        const nx = dx / (w / 2), ny = dy / (h / 2);
+        const dist = Math.min(1, Math.hypot(nx * aspect, ny) / denom);
+        const len = Math.hypot(dx, dy), scale = len ? amount * dist * dist / len : 0;
+        const sx = Math.min(w - 1, Math.max(0, Math.round(x + dx * scale)));
+        const sy = Math.min(h - 1, Math.max(0, Math.round(y + dy * scale)));
+        const i = (y * w + x) * 3;
+        let rgb = [src[(sy * w + sx) * 3], src[i + 1], src[(sy * w + sx) * 3 + 2]];
+        if (vignette && vignette.strength) {
+          const t = Math.min(1, Math.max(0, (dist - vignette.start) / (1 - vignette.start)));
+          const k = vignette.strength * t * t * (3 - 2 * t);
+          rgb = rgb.map((v, c) => v + (vignette.rgb[c] - v) * k);
+        }
+        this.values.set(rgb, i);
+      }
+      return;
+    }
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    const copy = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, copy);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 0, 0, w, h, 0);
+    gl.useProgram(this.postProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, copy);
+    gl.uniform1i(gl.getUniformLocation(this.postProgram, "pixels"), 0);
+    gl.uniform1f(gl.getUniformLocation(this.postProgram, "aberration"), amount);
+    gl.uniform1f(gl.getUniformLocation(this.postProgram, "vignetteStrength"), vignette?.strength ?? 0);
+    gl.uniform1f(gl.getUniformLocation(this.postProgram, "vignetteStart"), vignette?.start ?? 0.55);
+    gl.uniform3f(gl.getUniformLocation(this.postProgram, "vignetteColor"), ...(vignette?.rgb ?? [0, 0, 0]));
+    gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.deleteTexture(copy);
   }
   finish(context) {
     if (this.cpu) {

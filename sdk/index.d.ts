@@ -2,7 +2,20 @@ export type Compatibility = "browser-only" | "portable" | "native-only";
 export interface Node {
   type: string;
   children?: Node[];
+  /** Sharp clip rect [x, y, width, height] in design px, applied to this node subtree. */
+  clip?: [number, number, number, number];
+  /** Gaussian sigma in design px (0 to 128) feathering the clip edge. Requires clip. Needs the "clip-feather" capability. */
+  clipFeather?: number;
   [key: string]: unknown;
+}
+export interface LeafShadow {
+  /** Shadow color as #rrggbb or #rrggbbaa. Default "#000000". */
+  color?: string;
+  /** Gaussian sigma in design px (0 to 128, default 0). Needs the "shadows" capability. */
+  blur?: number;
+  /** Shadow offset in design px (default 0, magnitude at most 4096). */
+  offsetX?: number;
+  offsetY?: number;
 }
 export interface Dependency {
   path: string;
@@ -28,6 +41,22 @@ export interface FrameBloom {
   /** Gaussian sigma in output pixels, in [0, 64]. Default 16. Applied at quarter resolution. */
   radius?: number;
 }
+export interface FrameVignette {
+  /** Darkening strength at the corners, in [0, 1]. Default 0.4. */
+  strength?: number;
+  /** Normalized distance from the center where the vignette starts, in [0, 1). Default 0.55. */
+  start?: number;
+  /** Hex color mixed toward at full strength. Default "#000000". */
+  color?: string;
+}
+export interface ChromaticAberration {
+  /** Maximum red and blue offset in output pixels at the corners. Default 4, range [0, 64]. */
+  amount?: number;
+}
+export interface FramePost {
+  vignette?: FrameVignette;
+  chromaticAberration?: ChromaticAberration;
+}
 export interface Film {
   apiVersion?: string;
   duration: number;
@@ -35,8 +64,10 @@ export interface Film {
   seed?: number;
   background?: string;
   grain?: { seed: number; opacity?: number; width?: number; height?: number };
-  /** Frame level bloom post effect. Needs the "frame-bloom" capability. */
+  /** Frame level bloom post effect. Needs the "frame-bloom" capability. Runs before frame post. */
   bloom?: FrameBloom;
+  /** Frame level post stack applied after compositing and after bloom. Needs the "frame-post" capability. */
+  post?: FramePost;
 }
 
 export interface TtsProvider {
@@ -135,6 +166,11 @@ export interface ShapeProps {
    * Needs the "blur" capability. Rect, circle and path leaves only.
    */
   blur?: number;
+  /**
+   * Drop shadow drawn behind the leaf from its own alpha. Needs the "shadows"
+   * capability. Rect, circle and path leaves only.
+   */
+  shadow?: LeafShadow;
   [key: string]: unknown;
 }
 export type BlendMode = "normal" | "lighter";
