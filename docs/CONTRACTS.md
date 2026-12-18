@@ -16,6 +16,14 @@ Canonical CPU data is top-left, row-major, interleaved little-endian RGBA16F. St
 
 The browser adapter preserves legacy browser composition and normalizes captured output at the Rust boundary. Encoding accepts already-flattened frames. Working RGB is converted from linear light to sRGB-encoded SDR for the 16-bit PPM handoff, then only primaries, matrix (RGB full to YUV 709 limited) and range are converted. Transfer values are preserved rather than re-encoded onto the BT.709 OETF, so a player that passes bt709 through shows the authored appearance instead of lifted shadows. H.264 is 8-bit 4:2:0; AV1/H.265 are 10-bit 4:2:0. Integer conversion uses error-diffusion dither. Primaries, transfer, matrix and range tags are verified after decoding.
 
+### SDR transfer decision
+
+Decision: preserve the sRGB transfer values. The encode filter uses equal `transferin=709` and `transfer=709` values, which makes the transfer step an identity while zscale still converts primaries, matrix and range and still retags the stream as bt709. This was implemented for LUCENT-12 in PR 21 (commit a2f93ab) and is recorded here to close the open decision from LUCENT-4.
+
+Evidence: re-encoding the sRGB values onto the BT.709 OETF is an sRGB to BT.1886 appearance conversion. It is undone only by a colour managed player that decodes bt709 with a gamma 2.4 curve and re-encodes for its display. Players that pass bt709 SDR through, including browsers, YouTube and most desktop players named in the measurements, never undo it. Measured through the real render path, the old filter decoded a navy sample 11 levels brighter than the still and held RGB PSNR near 27 dB, while the preserving filter decoded within about 1 level at 48.2 dB. The stream therefore deliberately carries sRGB encoded values under bt709 tags.
+
+No transfer option is offered in 0.1.0. Adding one would need a named colour managed deliverable target and its own measured round trip. Until such a target exists, a strict BT.1886 player will apply a small difference to these files, and that residual is accepted rather than hidden. Changing the default back on a guess would reintroduce the measured shadow lift on the known playback targets.
+
 GPU bypasses require demonstrated equivalent colour and precision, explicit resource ownership and completion synchronization. Untested surface interop is unavailable. HDR/wide-gamut export is outside version 0.1.0; do not silently interpret such material as SDR.
 
 ## Typography and determinism
