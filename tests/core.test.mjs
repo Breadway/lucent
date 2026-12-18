@@ -13,6 +13,7 @@ import {
   project,
 } from "../src/project.mjs";
 import { lease } from "../src/process.mjs";
+import { colorFilter } from "../src/media.mjs";
 test("rational timeline timestamps and deterministic out-of-order seeks", () => {
   assert.equal(frameTime(30000, "30000/1001"), 1001);
   const film = defineFilm({
@@ -69,6 +70,24 @@ test("frame post validates bounded parameters, fills defaults and requires frame
   assert.throws(bad({ chromaticAberration: { amount: 0 / 0 } }), /post/);
   assert.throws(bad({ bloom: {} }), /post/);
   assert.throws(bad(null), /post/);
+});
+test("SDR encode filter preserves transfer values per the LUCENT-4 decision", () => {
+  for (const codec of ["h264", "h265", "av1"]) {
+    for (const encoder of ["software", "vaapi"]) {
+      const filter = colorFilter(codec, encoder);
+      assert.ok(filter.includes("transferin=709"), filter);
+      assert.ok(filter.includes(":transfer=709:"), filter);
+      assert.ok(!filter.includes("transferin=iec61966-2-1"), filter);
+      assert.ok(filter.includes("primariesin=709"), filter);
+      assert.ok(filter.includes("matrixin=gbr:rangein=full"), filter);
+      assert.ok(filter.includes("primaries=709"), filter);
+      assert.ok(filter.includes("matrix=709:range=limited"), filter);
+    }
+  }
+  assert.ok(colorFilter("h264", "software").endsWith(",format=yuv420p"));
+  assert.ok(colorFilter("av1", "software").includes("format=yuv420p10le"));
+  assert.ok(colorFilter("h264", "vaapi").endsWith("format=nv12,hwupload"));
+  assert.ok(colorFilter("h265", "vaapi").endsWith("format=p010le,hwupload"));
 });
 test("cache version/settings and explicit backend diagnostics", () => {
   assert.notEqual(
