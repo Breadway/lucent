@@ -17,7 +17,8 @@ transform, and blends the result like any other leaf. Declare `requires: ["svg"]
   scaled up without smoothing, with the `overlay` blend (the Astra page's film grain).
   The leaf routine shares the frame-level seed rule: an optional `frame` index is added
   to `seed` with 32-bit wrapping, so per-frame leaf grain stays reproducible across
-  reruns and out-of-order seeks.
+  reruns and out-of-order seeks. Grain is applied after the leaf blur when both are set
+  (LUCENT-43), so it stays sharp on blurred leaves; unblurred leaves are unchanged.
 - `blur: sigma` (design px, 0 to 128, needs the `blur` capability) blurs the rasterised
   document with the fast native pass instead of an in-markup `feGaussianBlur` filter,
   which at frame size costs tenths of a second in resvg. See `docs/native-blur.md`

@@ -122,7 +122,11 @@ impl Svg {
     /// is set (sigma in device px) the raster is blurred with the fast native pass after
     /// rendering, in place of an SVG filter (see `blur_rgba8`). When `backdrop` is set,
     /// the raster so far is blurred inside the backdrop region (see `Backdrop`) and
-    /// `backdrop_markup` is then rendered over it into the same surface, before grain.
+    /// `backdrop_markup` is then rendered over it into the same surface. Grain is
+    /// applied last, after both blurs, so it stays sharp on blurred leaves, as in
+    /// the browser where the grain canvas is drawn over the composited (already
+    /// blurred) scene; the seed rule is unchanged, so unblurred leaves render
+    /// exactly as before. Order: leaf blur, then backdrop blur and markup, then grain.
     pub(crate) fn render(
         &mut self,
         markup: &str,
@@ -141,6 +145,13 @@ impl Svg {
         };
         pixmap.fill(sk::Color::TRANSPARENT);
         resvg::render(&tree, transform, &mut pixmap.as_mut());
+        // Leaf blur first (LUCENT-43), copied back so the backdrop steps
+        // below composite over the blurred raster in the same surface.
+        if let Some(sigma) = blur.filter(|s| *s > 0.) {
+            self.blurred = blur_rgba8(pixmap.data(), width, height, sigma);
+            pixmap.data_mut().copy_from_slice(&self.blurred);
+        }
+        // Backdrop blur and caption markup next (LUCENT-42).
         if let Some((backdrop_markup, backdrop)) = backdrop {
             blur_backdrop_region(
                 pixmap.data_mut(),
@@ -154,13 +165,9 @@ impl Svg {
                 .map_err(|e| anyhow::anyhow!("Invalid SVG backdrop document: {e}"))?;
             resvg::render(&tree, transform, &mut pixmap.as_mut());
         }
+        // Grain last, over the finished leaf surface; seed rule unchanged.
         if let Some(grain) = grain {
-            overlay_grain(pixmap, grain);
-        }
-        if let Some(sigma) = blur.filter(|s| *s > 0.) {
-            let source = self.pixmap.as_ref().unwrap();
-            self.blurred = blur_rgba8(source.data(), width, height, sigma);
-            return Ok(&self.blurred);
+            overlay_grain(pixmap.data_mut(), width as usize, height as usize, grain);
         }
         Ok(self.pixmap.as_ref().unwrap().data())
     }
@@ -532,8 +539,9 @@ fn blur_backdrop_region(
 
 /// Film grain: a small noise canvas, scaled up without smoothing and blended with the
 /// `overlay` mode at low opacity. The noise is a pure function of the seed, so frames
-/// stay reproducible. Expects an opaque surface.
-fn overlay_grain(pixmap: &mut sk::Pixmap, grain: &Value) {
+/// stay reproducible. Operates on a premultiplied RGBA8 surface in place; transparent
+/// texels (all-zero) are unchanged by the overlay table.
+fn overlay_grain(data: &mut [u8], w: usize, h: usize, grain: &Value) {
     let seed = (grain["seed"].as_i64().unwrap_or(0) as i32)
         .wrapping_add(grain["frame"].as_i64().unwrap_or(0) as i32);
     let opacity = grain["opacity"].as_f64().unwrap_or(0.055) as f32;
@@ -541,7 +549,6 @@ fn overlay_grain(pixmap: &mut sk::Pixmap, grain: &Value) {
         grain["width"].as_u64().unwrap_or(320) as usize,
         grain["height"].as_u64().unwrap_or(180) as usize,
     );
-    let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
     // Same hash as the original canvas version: Math.imul(i + seed, 2654435761) >>> 24.
     let noise: Vec<u8> = (0..gw * gh)
         .map(|i| {
@@ -564,7 +571,6 @@ fn overlay_grain(pixmap: &mut sk::Pixmap, grain: &Value) {
         })
         .collect();
     let columns: Vec<usize> = (0..w).map(|x| x * gw / w).collect();
-    let data = pixmap.data_mut();
     for y in 0..h {
         let row = &noise[(y * gh / h) * gw..][..gw];
         for (x, px) in data[y * w * 4..][..w * 4].chunks_exact_mut(4).enumerate() {
