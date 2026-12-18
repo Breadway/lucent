@@ -22,7 +22,7 @@ The engine preserves the originals through browser compatibility adapters. Film 
 | Frame post stack: vignette and chromatic aberration                        | New            | film `post` schema, `frame-post` feature, docs/native-frame-post.md |
 | Linear/radial gradient fills on rect/circle/path (linear-light or sRGB mix) | New            | `gradients` capability, docs/native-gradients.md    |
 | Per-leaf `blend`: `normal` and additive `lighter` (linear light)           | New            | `blend-lighter` capability, docs/native-blend.md    |
-| Per-leaf Gaussian `blur` on rect/circle/path leaves (phase 1 of LUCENT-18) | New            | `blur` capability, docs/native-blur.md              |
+| Per-leaf Gaussian `blur` on rect/circle/path/svg leaves (phase 1 of LUCENT-18, svg in LUCENT-10) | New            | `blur` capability, docs/native-blur.md              |
 | Per-leaf drop `shadow` on rect/circle/path leaves (phase 2 of LUCENT-18)   | New            | `shadows` capability, docs/native-blur.md           |
 | Feathered clip masks via `clipFeather` (phase 2 of LUCENT-18)              | New            | `clip-feather` capability, docs/native-blur.md      |
 | Colour-managed multi-deliverable export                                    | New            | Rust frame boundary and FFmpeg conversion           |

@@ -170,6 +170,50 @@ test("hostile blur values are rejected before rendering", NATIVE, async () => {
   }
 });
 
+// The svg leaf takes blur too: the whole rasterised document is blurred with the
+// fast native pass instead of an feGaussianBlur filter inside the markup. The two
+// are the same nominal Gaussian but different kernel shapes (resvg uses five box
+// passes; the leaf pass is an exact kernel at reduced resolution), so agreement is
+// bounded, not identical. Measured mean channel error is 10.5/255 on this small
+// edge-dense pattern (about 5/255 on a 640x360 pattern at sigma 5), maxima on
+// edges; the leaf kernel is the closer of the two to a true Gaussian profile
+// (see docs/native-blur.md).
+test("svg leaf blur softens the document and tracks the in-markup filter within bounds", NATIVE, async () => {
+  const inner = `<rect width="128" height="72" fill="#203040"/><rect x="24" y="18" width="36" height="28" fill="#e8f0ff"/><circle cx="84" cy="40" r="14" fill="#7be3d5"/>`;
+  const filtered = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="72" viewBox="0 0 128 72"><defs><filter id="b" filterUnits="userSpaceOnUse" x="0" y="0" width="128" height="72"><feGaussianBlur stdDeviation="4"/></filter></defs><g filter="url(#b)">${inner}</g></svg>`;
+  const plain = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="72" viewBox="0 0 128 72">${inner}</svg>`;
+  const f = await renderNative("svg-filter", 128, 72, [{ type: "svg", markup: filtered }]);
+  const l = await renderNative("svg-leaf", 128, 72, [{ type: "svg", markup: plain, blur: 4 }]);
+  const u = await renderNative("svg-plain", 128, 72, [{ type: "svg", markup: plain }]);
+  // The leaf blur must actually blur: the rect edge softens like the filter does.
+  const edge = (r) => r.at(61, 32)[0];
+  assert.ok(edge(l) > edge(u) + 10 && edge(f) > edge(u) + 10, `blur did not soften: leaf ${edge(l)} filter ${edge(f)} plain ${edge(u)}`);
+  let mae = 0, worst = 0, n = 0;
+  for (let y = 0; y < 72; y++)
+    for (let x = 0; x < 128; x++)
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(l.at(x, y)[c] - f.at(x, y)[c]);
+        mae += d; worst = Math.max(worst, d); n++;
+      }
+  assert.ok(mae / n <= 12, `mean channel error ${mae / n} exceeds 12`);
+  assert.ok(worst <= 64, `max channel error ${worst} exceeds 64`);
+});
+
+test("svg leaf blur 0 and absent render identically, hostile values are rejected", NATIVE, async () => {
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24" viewBox="0 0 32 24"><rect width="32" height="24" fill="#336699"/></svg>`;
+  const plain = await renderNative("svg-blur-absent", 32, 24, [{ type: "svg", markup }]);
+  const zero = await renderNative("svg-blur-zero", 32, 24, [{ type: "svg", markup, blur: 0 }]);
+  assert.ok(plain.png.equals(zero.png), "blur 0 changed the svg leaf");
+  for (const value of [-1, 129, "4"]) {
+    const { root, p } = filmDir("svg-hostile", 16, 16, [{ type: "svg", markup, blur: value }]);
+    const native = await openNative(p, { size: [16, 16] });
+    const err = await native.capture(0).then(() => null, (e) => e);
+    await native.close();
+    assert.ok(err instanceof Error, `native accepted svg blur ${JSON.stringify(value)}`);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a sigma far below one pixel renders like no blur", NATIVE, async () => {
   const leaf = (blur) => [
     { type: "rect", x: 10, y: 5, width: 20, height: 20, color: "#336699", ...(blur === undefined ? {} : { blur }) },

@@ -30,7 +30,13 @@ export interface Scene {
   dependencies?: Array<string | Dependency>;
   frame: (
     time: number,
-    context: { time: number; scene: Scene; random: () => number },
+    context: {
+      time: number;
+      /** Output frame index, when the renderer supplied one. */
+      frame: number;
+      scene: Scene;
+      random: () => number;
+    },
   ) => Node | Node[];
 }
 export interface FrameBloom {
@@ -95,7 +101,12 @@ export interface AudioProvider {
 }
 
 export function defineFilm(film: Omit<Film, "duration">): Film;
-export function frameGraph(film: Film, time: number): Node;
+export function frameGraph(
+  film: Film,
+  time: number,
+  fps?: number,
+  frameIndex?: number,
+): Node;
 export function group(children: Node[], props?: Record<string, unknown>): Node;
 export function rect(
   x: number,
@@ -163,7 +174,7 @@ export interface ShapeProps {
   blend?: BlendMode;
   /**
    * Gaussian blur sigma in design px (0 to 128, default none). Applied before `clip`.
-   * Needs the "blur" capability. Rect, circle and path leaves only.
+   * Needs the "blur" capability. Rect, circle, path and svg leaves only.
    */
   blur?: number;
   /**
@@ -203,7 +214,9 @@ export function video(
 export function svg(
   markup: string,
   props?: {
-    grain?: { seed: number; opacity?: number; width?: number; height?: number };
+    grain?: { seed: number; opacity?: number; width?: number; height?: number; frame?: number };
+    /** Gaussian blur sigma in design px (0 to 128), applied to the rasterised document. Needs the "blur" capability. */
+    blur?: number;
     [key: string]: unknown;
   },
 ): Node;

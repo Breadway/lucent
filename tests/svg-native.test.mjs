@@ -1,8 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
 import { PNG } from "pngjs";
 import { project } from "../src/project.mjs";
 import { openNative } from "../src/native.mjs";
+import {
+  Stage,
+  captionLineBreaks,
+} from "../compat/astra/native/stage.js";
 import {
   Element,
   cssWeight,
@@ -123,6 +129,113 @@ test("text with glyphs the page font lacks is split into positioned runs", () =>
   t.textContent = "plain";
   assert.match(serialize(t).join(""), /^<text /);
 });
+
+test("fallback runs are emboldened when the text is bold, primary runs are not", () => {
+  const doc = installDocument();
+  globalThis.__measure_text = (text) => text.length * 10;
+  globalThis.__has_glyph = (family, code) =>
+    family === "Liberation Sans" || code < 0x2190;
+  const t = doc.createElementNS("", "text");
+  for (const [k, v] of Object.entries({
+    x: 100,
+    y: 50,
+    "font-size": 20,
+    "font-weight": 700,
+    fill: "#aabbcc",
+  }))
+    t.setAttribute(k, v);
+  t.textContent = "a → b";
+  const out = serialize(t).join("");
+  // Primary runs carry no stroke: Inter has real weights.
+  assert.match(out, /<text x="100" y="50" font-family="Inter">a <\/text>/);
+  // The fallback arrow run is pinned to the shipped regular face and emboldened
+  // with a same-colour stroke (20px at weight 700: 20 * 0.05 * 300/300 = 1px).
+  assert.match(
+    out,
+    /<text x="120" y="50" font-family="Liberation Sans" font-weight="400" stroke="#aabbcc" stroke-width="1" stroke-linejoin="round">→<\/text>/,
+  );
+  // At regular weight there is no emboldening anywhere.
+  t.setAttribute("font-weight", 400);
+  assert.doesNotMatch(serialize(t).join(""), /stroke=/);
+});
+
+test("caption line breaking: exact fits stay, one unit over wraps", () => {
+  assert.deepEqual(captionLineBreaks([100, 100], 10, 210), [[0, 1]]);
+  assert.deepEqual(captionLineBreaks([100, 100], 10, 209), [[0], [1]]);
+  assert.deepEqual(captionLineBreaks([60, 60, 60, 60], 10, 200), [
+    [0, 1, 2],
+    [3],
+  ]);
+  // A word wider than the box still gets its own line, never dropped.
+  assert.deepEqual(captionLineBreaks([500, 100], 10, 210), [[0], [1]]);
+  assert.deepEqual(captionLineBreaks([], 10, 210), [[]]);
+});
+
+test("stage seekParts splits blurred transition scenes out of the svg filter", () => {
+  installDocument();
+  globalThis.__measure_text = (text) => text.length * 10;
+  globalThis.__has_glyph = () => false;
+  const scene = (id) => ({
+    id,
+    dur: 10,
+    caps: [],
+    build(root) {
+      const el = document.createElementNS("", "text");
+      el.setAttribute("x", 10);
+      el.setAttribute("y", 20);
+      el.textContent = id;
+      root.appendChild(el);
+      return {};
+    },
+    update() {},
+  });
+  const stage = new Stage([scene("one"), scene("two")]);
+  // Mid-transition (t=9.6, overlap is 0.8s): background, both scenes, tail.
+  const parts = stage.seekParts(9.6);
+  assert.equal(parts.length, 4);
+  assert.equal(parts[0].blur, 0);
+  assert.ok(parts[1].blur > 1, `outgoing scene blur ${parts[1].blur}`);
+  assert.ok(parts[2].blur > 1, `incoming scene blur ${parts[2].blur}`);
+  assert.equal(parts[3].blur, 0);
+  for (const part of parts)
+    assert.doesNotMatch(part.markup, /sceneblur/, "no svg filter in parts form");
+  // The single-document form keeps the pinned feGaussianBlur filter.
+  assert.match(stage.seek(9.6), /<feGaussianBlur stdDeviation="[\d.]+"/);
+  assert.match(stage.seek(9.6), /id="sceneblur0"/);
+  // Steady frames stay a single document, identical to seek().
+  const steady = stage.seekParts(5);
+  assert.equal(steady.length, 1);
+  assert.equal(steady[0].markup, stage.seek(5));
+});
+
+test(
+  "inspect --backend native reports a scenegraph film without a browser",
+  { skip: !process.env.FILM_NATIVE, timeout: 180000 },
+  () => {
+    const engine = path.resolve(import.meta.dirname, "..");
+    const run = spawnSync(
+      "node",
+      [
+        "cli.mjs",
+        "inspect",
+        "examples/svg/svg.film.json",
+        "--backend",
+        "native",
+        "--json",
+      ],
+      { cwd: engine, encoding: "utf8", timeout: 150000 },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const info = JSON.parse(run.stdout);
+    assert.equal(info.scenes[0].id, "svg");
+    assert.equal(info.media.native, true, "timeline came from the native backend");
+    assert.equal(
+      info.capabilities.native.available,
+      true,
+      JSON.stringify(info.capabilities.native),
+    );
+  },
+);
 
 test(
   "native svg node: gradient, filter, text, determinism and seeded grain",

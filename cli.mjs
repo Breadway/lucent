@@ -154,9 +154,17 @@ export async function main() {
     return;
   }
   if (command === "inspect") {
+    if (!["browser", "native"].includes(settings.backend))
+      throw Error("backend must be browser or native");
     let film;
     try {
-      film = await openFilm(p, { size: [width, height], cpu: settings.cpu });
+      // Report on the requested backend: scenegraph films (the svg leaf) can be
+      // inspected natively with --backend native instead of opening a browser.
+      film = await openFilm(p, {
+        backend: settings.backend,
+        size: [width, height],
+        cpu: settings.cpu,
+      });
       const capabilities = {
         browser: {
           available: true,

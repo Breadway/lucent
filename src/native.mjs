@@ -114,12 +114,16 @@ export async function openNative(p, settings = {}) {
         if (!caps.features.includes(required))
           throw Error(`Scene ${scene.id}: native lacks ${required}`);
     }
-    const capture = async (time, frame = 0) => {
+    const capture = async (time, frame) => {
       aborter.signal.throwIfAborted();
       const start = performance.now();
       child.stdin.write(
         JSON.stringify({
           time,
+          // The output frame index, when the caller knows it (render passes it,
+          // stills derive it from the timestamp). Omitted when unknown so the
+          // renderer derives it from time and fps instead of assuming frame 0.
+          frame,
           width: settings.size?.[0] || p.design.width,
           height: settings.size?.[1] || p.design.height,
           fit: settings.fit || "fit",

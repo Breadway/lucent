@@ -520,9 +520,24 @@ function splitText(el, attrs, out) {
   out.push("<g");
   for (const k in rest) out.push(" ", k, '="', escAttr(rest[k]), '"');
   out.push(' text-anchor="start" xml:space="preserve">');
+  // The shipped fallback faces are regular only, and usvg has no synthetic bold, so a
+  // bold run drawn in one stays regular where Chrome fattens the glyphs. Embolden
+  // fallback runs the way Chrome's fake bold does: a same-colour stroke centred on the
+  // outline, wider for heavier requested weights, advances unchanged (hence the 400
+  // measurement above). The run pins font-weight 400 so a real bold face, if a project
+  // ever ships one, is not also selected on top of the stroke.
+  const embolden =
+    weight > 400 ? +((size * 0.05 * (weight - 400)) / 300).toFixed(3) : 0;
   runs.forEach((r, i) => {
+    let extra = "";
+    if (embolden > 0 && r.family !== primary) {
+      extra = ` font-weight="400"`;
+      const fill = rest.fill ?? attrs.fill;
+      if (fill)
+        extra += ` stroke="${escAttr(fill)}" stroke-width="${embolden}" stroke-linejoin="round"`;
+    }
     out.push(
-      `<text x="${+x.toFixed(3)}" y="${+y.toFixed(3)}" font-family="${r.family}">`,
+      `<text x="${+x.toFixed(3)}" y="${+y.toFixed(3)}" font-family="${r.family}"${extra}>`,
       esc(r.text),
       "</text>",
     );
