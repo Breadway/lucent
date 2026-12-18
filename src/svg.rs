@@ -83,6 +83,18 @@ pub(crate) fn has_glyph(db: &fontdb::Database, family: &str, code: u32) -> bool 
     .unwrap_or(false)
 }
 
+/// Backdrop blur for one svg leaf, in device px: blur the already-rasterised
+/// document inside `region` (x, y, width, height) clipped to the rounded rect
+/// of `radius`, then render the accompanying markup over it. This is the
+/// bounded form of a CSS `backdrop-filter` for a leaf whose frame-so-far is
+/// in the same pixmap (the native Astra caption box): only the region-sized
+/// crop is blurred, instead of re-rendering the document under it.
+pub(crate) struct Backdrop {
+    pub(crate) sigma: f32,
+    pub(crate) region: [f32; 4],
+    pub(crate) radius: f32,
+}
+
 pub(crate) struct Svg {
     options: usvg::Options<'static>,
     /// Frame-sized scratch surface, cleared before every document.
@@ -108,10 +120,13 @@ impl Svg {
     /// Rasterise `markup` into a `width` x `height` surface with `transform` as the root
     /// transform (design space to pixels). Returns premultiplied sRGB RGBA8. When `blur`
     /// is set (sigma in device px) the raster is blurred with the fast native pass after
-    /// rendering, in place of an SVG filter (see `blur_rgba8`). Grain is applied after
-    /// that blur, so it stays sharp on blurred leaves, as in the browser where the
-    /// grain canvas is drawn over the composited (already blurred) scene; the seed
-    /// rule is unchanged, so unblurred leaves render exactly as before.
+    /// rendering, in place of an SVG filter (see `blur_rgba8`). When `backdrop` is set,
+    /// the raster so far is blurred inside the backdrop region (see `Backdrop`) and
+    /// `backdrop_markup` is then rendered over it into the same surface. Grain is
+    /// applied last, after both blurs, so it stays sharp on blurred leaves, as in
+    /// the browser where the grain canvas is drawn over the composited (already
+    /// blurred) scene; the seed rule is unchanged, so unblurred leaves render
+    /// exactly as before. Order: leaf blur, then backdrop blur and markup, then grain.
     pub(crate) fn render(
         &mut self,
         markup: &str,
@@ -120,6 +135,7 @@ impl Svg {
         height: u32,
         grain: Option<&Value>,
         blur: Option<f32>,
+        backdrop: Option<(&str, &Backdrop)>,
     ) -> Result<&[u8]> {
         let tree = usvg::Tree::from_str(markup, &self.options)
             .map_err(|e| anyhow::anyhow!("Invalid SVG document: {e}"))?;
@@ -129,13 +145,27 @@ impl Svg {
         };
         pixmap.fill(sk::Color::TRANSPARENT);
         resvg::render(&tree, transform, &mut pixmap.as_mut());
+        // Leaf blur first (LUCENT-43), copied back so the backdrop steps
+        // below composite over the blurred raster in the same surface.
         if let Some(sigma) = blur.filter(|s| *s > 0.) {
             self.blurred = blur_rgba8(pixmap.data(), width, height, sigma);
-            if let Some(grain) = grain {
-                overlay_grain(&mut self.blurred, width as usize, height as usize, grain);
-            }
-            return Ok(&self.blurred);
+            pixmap.data_mut().copy_from_slice(&self.blurred);
         }
+        // Backdrop blur and caption markup next (LUCENT-42).
+        if let Some((backdrop_markup, backdrop)) = backdrop {
+            blur_backdrop_region(
+                pixmap.data_mut(),
+                width,
+                height,
+                backdrop.sigma,
+                backdrop.region,
+                backdrop.radius,
+            );
+            let tree = usvg::Tree::from_str(backdrop_markup, &self.options)
+                .map_err(|e| anyhow::anyhow!("Invalid SVG backdrop document: {e}"))?;
+            resvg::render(&tree, transform, &mut pixmap.as_mut());
+        }
+        // Grain last, over the finished leaf surface; seed rule unchanged.
         if let Some(grain) = grain {
             overlay_grain(pixmap.data_mut(), width as usize, height as usize, grain);
         }
@@ -442,6 +472,71 @@ fn box_widths(sigma: f32) -> [i64; 3] {
     widths.map(|w| (w - 1) / 2)
 }
 
+/// Blur, in place, only the rounded-rect region `rect` (x, y, width, height in
+/// device px) of a premultiplied RGBA8 surface. Only a crop expanded by the
+/// kernel radius is extracted and blurred with `blur_rgba8`, so the cost is
+/// proportional to the region, not the frame, and pixels outside the rounded
+/// rect keep their original values exactly. The rect edge is antialiased over
+/// one device px, matching a CSS border-radius clip.
+fn blur_backdrop_region(
+    data: &mut [u8],
+    width: u32,
+    height: u32,
+    sigma: f32,
+    rect: [f32; 4],
+    corner: f32,
+) {
+    if !(sigma >= 0.4) || width == 0 || height == 0 {
+        return;
+    }
+    let (w, h) = (width as i64, height as i64);
+    let whole = |v: f32| v.clamp(-1e9, 1e9);
+    let rx0 = (whole(rect[0]).floor() as i64).clamp(0, w);
+    let ry0 = (whole(rect[1]).floor() as i64).clamp(0, h);
+    let rx1 = (whole(rect[0] + rect[2]).ceil() as i64).clamp(0, w);
+    let ry1 = (whole(rect[1] + rect[3]).ceil() as i64).clamp(0, h);
+    if rx1 <= rx0 || ry1 <= ry0 {
+        return;
+    }
+    let pad = (3. * sigma).ceil() as i64 + 2;
+    let cx0 = (rx0 - pad).max(0);
+    let cy0 = (ry0 - pad).max(0);
+    let cx1 = (rx1 + pad).min(w);
+    let cy1 = (ry1 + pad).min(h);
+    let (cw, ch) = ((cx1 - cx0) as usize, (cy1 - cy0) as usize);
+    let mut crop = vec![0u8; cw * ch * 4];
+    for y in 0..ch {
+        let src = ((cy0 as usize + y) * width as usize + cx0 as usize) * 4;
+        crop[y * cw * 4..][..cw * 4].copy_from_slice(&data[src..][..cw * 4]);
+    }
+    let blurred = blur_rgba8(&crop, cw as u32, ch as u32, sigma);
+    // Rounded-rect signed distance field parameters (device px).
+    let r = corner.max(0.);
+    let (ccx, ccy) = (rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.);
+    let (bx, by) = ((rect[2] / 2. - r).max(0.), (rect[3] / 2. - r).max(0.));
+    for y in ry0..ry1 {
+        for x in rx0..rx1 {
+            let qx = (x as f32 + 0.5 - ccx).abs() - bx;
+            let qy = (y as f32 + 0.5 - ccy).abs() - by;
+            let sdf = (qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.)) - r;
+            let cov = (0.5 - sdf).clamp(0., 1.);
+            if cov <= 0. {
+                continue;
+            }
+            let o = (y as usize * width as usize + x as usize) * 4;
+            let b = ((y - cy0) as usize * cw + (x - cx0) as usize) * 4;
+            if cov >= 1. {
+                data[o..o + 4].copy_from_slice(&blurred[b..b + 4]);
+            } else {
+                for c in 0..4 {
+                    let v = data[o + c] as f32 * (1. - cov) + blurred[b + c] as f32 * cov;
+                    data[o + c] = (v + 0.5).min(255.) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// Film grain: a small noise canvas, scaled up without smoothing and blended with the
 /// `overlay` mode at low opacity. The noise is a pure function of the seed, so frames
 /// stay reproducible. Operates on a premultiplied RGBA8 surface in place; transparent
@@ -595,6 +690,63 @@ mod tests {
                 "sigma {sigma}: alpha conserved {total} of {mass}"
             );
         }
+    }
+
+    #[test]
+    fn backdrop_region_blurs_inside_and_preserves_outside() {
+        // Sharp vertical edge at x=32: black left, white right, fully opaque.
+        let (w, h) = (64usize, 48usize);
+        let mut data = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let v = if x >= 32 { 255 } else { 0 };
+                data[i] = v;
+                data[i + 1] = v;
+                data[i + 2] = v;
+                data[i + 3] = 255;
+            }
+        }
+        let original = data.clone();
+        // Region covers the edge in the middle rows, with a rounded corner.
+        blur_backdrop_region(&mut data, w as u32, h as u32, 3., [16., 12., 32., 24.], 6.);
+        // Inside the region the edge softens: both sides move toward mid grey.
+        assert!(
+            px(&data, w, 29, 24)[0] > 10,
+            "left of edge {:?}",
+            px(&data, w, 29, 24)
+        );
+        assert!(
+            px(&data, w, 34, 24)[0] < 245,
+            "right of edge {:?}",
+            px(&data, w, 34, 24)
+        );
+        // Outside the region rows the surface is byte-identical.
+        assert_eq!(px(&data, w, 32, 4), px(&original, w, 32, 4));
+        assert_eq!(px(&data, w, 32, 44), px(&original, w, 32, 44));
+        // Inside the bounding box but outside the rounded corner (top-left):
+        // unchanged, while the straight top edge row just inside is blurred.
+        assert_eq!(px(&data, w, 17, 13), px(&original, w, 17, 13));
+        // A zero-ish sigma leaves the surface alone, and an off-frame region too.
+        let mut untouched = original.clone();
+        blur_backdrop_region(
+            &mut untouched,
+            w as u32,
+            h as u32,
+            0.2,
+            [16., 12., 32., 24.],
+            6.,
+        );
+        assert_eq!(untouched, original);
+        blur_backdrop_region(
+            &mut untouched,
+            w as u32,
+            h as u32,
+            3.,
+            [-500., -500., 10., 10.],
+            0.,
+        );
+        assert_eq!(untouched, original);
     }
 
     #[test]

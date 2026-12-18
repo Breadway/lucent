@@ -15,7 +15,10 @@ export function createAstraFilm({
 }) {
   installDocument();
   const stage = new Stage(scenes, narration, opts);
-  const common = { renderer: "portable", requires: ["svg", "blur"] };
+  const common = {
+    renderer: "portable",
+    requires: ["svg", "blur", "backdrop-blur"],
+  };
   return defineFilm({
     seed: 0,
     background,
@@ -50,6 +53,14 @@ export function createAstraFilm({
             type: "svg",
             markup: part.markup,
             ...(part.blur > 0 ? { blur: part.blur } : {}),
+            // Steady captioned frames: the caption is a second document the
+            // leaf draws over its own backdrop-blurred crop (see stage.js).
+            ...(part.backdropMarkup
+              ? {
+                  backdropMarkup: part.backdropMarkup,
+                  backdropBlur: part.backdropBlur,
+                }
+              : {}),
             grain: { seed: frame * 7919, ...GRAIN },
           }));
         },
