@@ -49,6 +49,27 @@ test("frame grain uses output frame index and validates bounded parameters", () 
   assert.throws(() => defineFilm({ grain: { seed: 1, width: 5000 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
   assert.throws(() => defineFilm({ grain: { seed: 1, opacity: 0 / 0 }, scenes: [{ id: "g", duration: 1, frame() {} }] }), /grain/);
 });
+test("frame post validates bounded parameters, fills defaults and requires frame-post", () => {
+  const film = defineFilm({
+    post: { vignette: {}, chromaticAberration: {} },
+    scenes: [{ id: "p", duration: 1, frame: () => ({ type: "rect" }) }],
+  });
+  const graph = frameGraph(film, 0, 30);
+  assert.deepEqual(graph.post, {
+    vignette: { strength: 0.4, start: 0.55, color: "#000000" },
+    chromaticAberration: { amount: 4 },
+  });
+  assert.ok(film.scenes[0].requires.includes("frame-post"));
+  const bad = (post) => () =>
+    defineFilm({ post, scenes: [{ id: "p", duration: 1, frame() {} }] });
+  assert.throws(bad({ vignette: { strength: 2 } }), /post/);
+  assert.throws(bad({ vignette: { start: 1 } }), /post/);
+  assert.throws(bad({ vignette: { color: "red" } }), /post/);
+  assert.throws(bad({ chromaticAberration: { amount: 65 } }), /post/);
+  assert.throws(bad({ chromaticAberration: { amount: 0 / 0 } }), /post/);
+  assert.throws(bad({ bloom: {} }), /post/);
+  assert.throws(bad(null), /post/);
+});
 test("cache version/settings and explicit backend diagnostics", () => {
   assert.notEqual(
     cacheKey({}, { backend: "browser", width: 1920 }, "dep"),
