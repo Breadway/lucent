@@ -106,6 +106,10 @@ export class GraphRenderer {
         throw Error(`blend applies to rect, circle, path, text, image and video leaves only; a ${n.type} node cannot set it`);
       if (n.blur != null && !["rect", "circle", "path"].includes(n.type))
         throw Error(`blur applies to rect, circle and path leaves only; a ${n.type} node cannot set it`);
+      if (n.shadow != null && !["rect", "circle", "path"].includes(n.type))
+        throw Error(`shadow applies to rect, circle and path leaves only; a ${n.type} node cannot set it`);
+      if (n.clipFeather != null && n.clip == null)
+        throw Error("clipFeather requires clip on the same node");
       if (leafTypes.has(n.type)) {
         lc.resetTransform();
         lc.clearRect(0, 0, this.layer.width, this.layer.height);
@@ -156,7 +160,32 @@ export class GraphRenderer {
       const stretch = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
       if (n.blur > 0) c.filter = `blur(${n.blur * stretch}px)`;
     }
-    if (n.clip) {
+    const feather = n.clipFeather ?? 0;
+    if (!Number.isFinite(feather) || feather < 0 || feather > 128)
+      throw Error("clipFeather must be between 0 and 128 design px");
+    if (feather > 0 && !n.clip) throw Error("clipFeather requires clip on the same node");
+    if (n.shadow != null) {
+      const s = n.shadow;
+      const fail = () => { throw Error("Invalid shadow parameters"); };
+      if (!s || typeof s !== "object" || Array.isArray(s)) fail();
+      if (Object.keys(s).some((k) => !["color", "blur", "offsetX", "offsetY"].includes(k))) fail();
+      const color = s.color ?? "#000000";
+      const sblur = s.blur ?? 0, ox = s.offsetX ?? 0, oy = s.offsetY ?? 0;
+      if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(color) ||
+          !Number.isFinite(sblur) || sblur < 0 || sblur > 128 ||
+          !Number.isFinite(ox) || Math.abs(ox) > 4096 ||
+          !Number.isFinite(oy) || Math.abs(oy) > 4096) fail();
+      // Canvas shadow blur uses a Gaussian with sigma near half the blur
+      // length: double the native sigma. Offsets are device px, so map the
+      // design offset through the current transform linear part.
+      const m = c.getTransform();
+      const stretch = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+      c.shadowColor = color;
+      c.shadowBlur = sblur * stretch * 2;
+      c.shadowOffsetX = m.a * ox + m.c * oy;
+      c.shadowOffsetY = m.b * ox + m.d * oy;
+    }
+    if (n.clip && !feather) {
       c.beginPath();
       c.rect(...n.clip);
       c.clip();
@@ -258,9 +287,25 @@ export class GraphRenderer {
       case "shader":
         throw Error("Shader requires a backend-specific renderer capability");
     }
-    // A leaf's blur applies to the leaf only, not to children drawn inside it.
+    // A leaf's blur and shadow apply to the leaf only, not to children drawn inside it.
     c.filter = "none";
+    c.shadowColor = "rgba(0,0,0,0)";
+    c.shadowBlur = 0;
+    c.shadowOffsetX = 0;
+    c.shadowOffsetY = 0;
     for (const child of n.children || []) this.node(c, child);
+    if (feather > 0 && n.clip) {
+      // Feather by keeping destination pixels in proportion to a blurred
+      // white copy of the clip rect, after the subtree has drawn.
+      const m = c.getTransform();
+      const stretch = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+      c.save();
+      c.globalCompositeOperation = "destination-in";
+      c.filter = `blur(${feather * stretch}px)`;
+      c.fillStyle = "#ffffff";
+      c.fillRect(...n.clip);
+      c.restore();
+    }
     c.restore();
   }
 }
