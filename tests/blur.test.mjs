@@ -214,6 +214,48 @@ test("svg leaf blur 0 and absent render identically, hostile values are rejected
   }
 });
 
+// LUCENT-43: leaf grain is applied after the leaf blur, so grain stays sharp
+// on blurred leaves (the browser draws grain over the composited, already
+// blurred scene). On a flat field the blur is a no-op in the interior, so
+// grain-plus-blur must keep the grain-only neighbour energy, while the old
+// grain-then-blur order attenuated it toward the blur-only energy (~0).
+test("svg leaf grain stays sharp after leaf blur", NATIVE, async () => {
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="72" viewBox="0 0 128 72"><rect width="128" height="72" fill="#808080"/></svg>`;
+  const grain = { seed: 7, opacity: 0.055, width: 320, height: 180 };
+  const energy = (r) => {
+    let sum = 0, n = 0;
+    for (let y = 20; y < 52; y++)
+      for (let x = 20; x < 107; x++) {
+        sum += Math.abs(r.at(x + 1, y)[0] - r.at(x, y)[0]);
+        n++;
+      }
+    return sum / n;
+  };
+  const blurOnly = await renderNative("grain-blur-only", 128, 72, [{ type: "svg", markup, blur: 4 }]);
+  const grainOnly = await renderNative("grain-only", 128, 72, [{ type: "svg", markup, grain }]);
+  const grainBlur = await renderNative("grain-blur", 128, 72, [{ type: "svg", markup, blur: 4, grain }]);
+  const eBlur = energy(blurOnly), eGrain = energy(grainOnly), eBoth = energy(grainBlur);
+  assert.ok(eGrain > eBlur + 0.5, `grain alone too faint: grain ${eGrain} blur ${eBlur}`);
+  assert.ok(
+    eBoth > eBlur + (eGrain - eBlur) * 0.8,
+    `grain was softened by the leaf blur: both ${eBoth}, grain ${eGrain}, blur ${eBlur}`,
+  );
+  // The unblurred grain path is unchanged: against the pre-change binary
+  // (when supplied) the grain-only render is byte-identical.
+  const base = process.env.LUCENT_BASE_BIN;
+  if (base) {
+    const prev = process.env.LUCENT_NATIVE_BIN;
+    process.env.LUCENT_NATIVE_BIN = base;
+    try {
+      const old = await renderNative("grain-only-base", 128, 72, [{ type: "svg", markup, grain }]);
+      assert.ok(grainOnly.png.equals(old.png), "grain-only svg leaf differs from pre-change binary");
+    } finally {
+      if (prev === undefined) delete process.env.LUCENT_NATIVE_BIN;
+      else process.env.LUCENT_NATIVE_BIN = prev;
+    }
+  }
+});
+
 test("a sigma far below one pixel renders like no blur", NATIVE, async () => {
   const leaf = (blur) => [
     { type: "rect", x: 10, y: 5, width: 20, height: 20, color: "#336699", ...(blur === undefined ? {} : { blur }) },
