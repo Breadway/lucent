@@ -57,6 +57,18 @@ native result differs from the browser's by a median 2.6/255 mean absolute error
 worst 4.2, mostly text-edge antialiasing. Frames take ~210 ms on average; a scene-wide blur
 (transitions, chapter cards) costs up to ~0.8 s.
 
+That comparison is now repeatable: `node tools/verify-astra-native.mjs` renders sampled frames
+from every authored scene natively, checks the native timeline against the browser film's, and
+(where the browser film is present) compares each sample against the browser render. It exits
+nonzero on any capture failure, timeline mismatch, or scene mean error over the threshold
+(default 6/255). The recorded run in `docs/astra-native-verification.json` (640x360, three
+samples per scene, native trunk binary) shows 83/83 scenes rendering with zero failures,
+identical native and browser timelines (83 scenes, 2958.43 s), a median per-scene mean
+absolute error of 3.35/255 against the browser, worst scene c7_pointer at 4.71/255, and no
+scene over threshold. A full-film render (88,753 frames at 30 fps) has not been run; at the
+measured per-frame costs it is a multi-hour export, not a porting gap. The remaining known
+parity residuals are the LUCENT-10 items (caption backdrop blur, caption wrap edge cases).
+
 ## Debugging aids
 
 |                                                    |                                                              |

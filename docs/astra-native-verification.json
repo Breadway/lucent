@@ -1,0 +1,2191 @@
+{
+  "schemaVersion": 1,
+  "project": "edu-native",
+  "size": [
+    640,
+    360
+  ],
+  "samplesPerScene": 3,
+  "threshold": 6,
+  "native": {
+    "scenes": 83,
+    "totalDuration": 2958.4289999999996,
+    "failures": []
+  },
+  "browser": {
+    "scenes": 83,
+    "totalDuration": 2958.4289999999996,
+    "timelineMismatches": 0
+  },
+  "scenes": [
+    {
+      "id": "card1",
+      "start": 0,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1.56,
+          "nativeOk": true,
+          "meanAbsError": 1.773,
+          "maxChannelError": 171
+        },
+        {
+          "t": 2.6,
+          "nativeOk": true,
+          "meanAbsError": 1.823,
+          "maxChannelError": 187
+        },
+        {
+          "t": 3.64,
+          "nativeOk": true,
+          "meanAbsError": 1.863,
+          "maxChannelError": 172
+        }
+      ],
+      "meanAbsError": 1.82
+    },
+    {
+      "id": "c1_position",
+      "start": 4.4,
+      "duration": 33.512,
+      "frames": [
+        {
+          "t": 14.454,
+          "nativeOk": true,
+          "meanAbsError": 3.433,
+          "maxChannelError": 230
+        },
+        {
+          "t": 21.156,
+          "nativeOk": true,
+          "meanAbsError": 3.629,
+          "maxChannelError": 230
+        },
+        {
+          "t": 27.858,
+          "nativeOk": true,
+          "meanAbsError": 3.71,
+          "maxChannelError": 224
+        }
+      ],
+      "meanAbsError": 3.591
+    },
+    {
+      "id": "c1_outputs",
+      "start": 37.112,
+      "duration": 48.081,
+      "frames": [
+        {
+          "t": 51.536,
+          "nativeOk": true,
+          "meanAbsError": 2.661,
+          "maxChannelError": 225
+        },
+        {
+          "t": 61.153,
+          "nativeOk": true,
+          "meanAbsError": 3.749,
+          "maxChannelError": 228
+        },
+        {
+          "t": 70.769,
+          "nativeOk": true,
+          "meanAbsError": 3.635,
+          "maxChannelError": 228
+        }
+      ],
+      "meanAbsError": 3.348
+    },
+    {
+      "id": "c1_map",
+      "start": 84.39300000000001,
+      "duration": 34.267,
+      "frames": [
+        {
+          "t": 94.673,
+          "nativeOk": true,
+          "meanAbsError": 4.128,
+          "maxChannelError": 231
+        },
+        {
+          "t": 101.527,
+          "nativeOk": true,
+          "meanAbsError": 3.928,
+          "maxChannelError": 231
+        },
+        {
+          "t": 108.38,
+          "nativeOk": true,
+          "meanAbsError": 3.975,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 4.01
+    },
+    {
+      "id": "card2",
+      "start": 118.06000000000004,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 119.62,
+          "nativeOk": true,
+          "meanAbsError": 1.669,
+          "maxChannelError": 166
+        },
+        {
+          "t": 120.66,
+          "nativeOk": true,
+          "meanAbsError": 1.691,
+          "maxChannelError": 181
+        },
+        {
+          "t": 121.7,
+          "nativeOk": true,
+          "meanAbsError": 1.745,
+          "maxChannelError": 171
+        }
+      ],
+      "meanAbsError": 1.702
+    },
+    {
+      "id": "c2_objects",
+      "start": 122.46000000000004,
+      "duration": 42.601,
+      "frames": [
+        {
+          "t": 135.24,
+          "nativeOk": true,
+          "meanAbsError": 2.959,
+          "maxChannelError": 229
+        },
+        {
+          "t": 143.761,
+          "nativeOk": true,
+          "meanAbsError": 2.341,
+          "maxChannelError": 217
+        },
+        {
+          "t": 152.281,
+          "nativeOk": true,
+          "meanAbsError": 2.48,
+          "maxChannelError": 218
+        }
+      ],
+      "meanAbsError": 2.593
+    },
+    {
+      "id": "c2_anatomy",
+      "start": 164.26100000000002,
+      "duration": 56.370000000000005,
+      "frames": [
+        {
+          "t": 181.172,
+          "nativeOk": true,
+          "meanAbsError": 3.278,
+          "maxChannelError": 231
+        },
+        {
+          "t": 192.446,
+          "nativeOk": true,
+          "meanAbsError": 3.503,
+          "maxChannelError": 230
+        },
+        {
+          "t": 203.72,
+          "nativeOk": true,
+          "meanAbsError": 2.879,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.22
+    },
+    {
+      "id": "c2_ids",
+      "start": 219.831,
+      "duration": 40.836,
+      "frames": [
+        {
+          "t": 232.082,
+          "nativeOk": true,
+          "meanAbsError": 3.632,
+          "maxChannelError": 230
+        },
+        {
+          "t": 240.249,
+          "nativeOk": true,
+          "meanAbsError": 4.373,
+          "maxChannelError": 230
+        },
+        {
+          "t": 248.416,
+          "nativeOk": true,
+          "meanAbsError": 3.937,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.981
+    },
+    {
+      "id": "c2_padding",
+      "start": 259.867,
+      "duration": 43.815000000000005,
+      "frames": [
+        {
+          "t": 273.012,
+          "nativeOk": true,
+          "meanAbsError": 3.281,
+          "maxChannelError": 230
+        },
+        {
+          "t": 281.775,
+          "nativeOk": true,
+          "meanAbsError": 2.969,
+          "maxChannelError": 230
+        },
+        {
+          "t": 290.538,
+          "nativeOk": true,
+          "meanAbsError": 3.709,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.32
+    },
+    {
+      "id": "card3",
+      "start": 303.082,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 304.642,
+          "nativeOk": true,
+          "meanAbsError": 1.712,
+          "maxChannelError": 157
+        },
+        {
+          "t": 305.682,
+          "nativeOk": true,
+          "meanAbsError": 1.732,
+          "maxChannelError": 175
+        },
+        {
+          "t": 306.722,
+          "nativeOk": true,
+          "meanAbsError": 1.805,
+          "maxChannelError": 165
+        }
+      ],
+      "meanAbsError": 1.75
+    },
+    {
+      "id": "c3_lookup",
+      "start": 307.48199999999997,
+      "duration": 47.522,
+      "frames": [
+        {
+          "t": 321.739,
+          "nativeOk": true,
+          "meanAbsError": 3.934,
+          "maxChannelError": 230
+        },
+        {
+          "t": 331.243,
+          "nativeOk": true,
+          "meanAbsError": 3.953,
+          "maxChannelError": 230
+        },
+        {
+          "t": 340.747,
+          "nativeOk": true,
+          "meanAbsError": 2.81,
+          "maxChannelError": 226
+        }
+      ],
+      "meanAbsError": 3.566
+    },
+    {
+      "id": "c3_sum",
+      "start": 354.20399999999995,
+      "duration": 41.324,
+      "frames": [
+        {
+          "t": 366.601,
+          "nativeOk": true,
+          "meanAbsError": 3.96,
+          "maxChannelError": 230
+        },
+        {
+          "t": 374.866,
+          "nativeOk": true,
+          "meanAbsError": 4.372,
+          "maxChannelError": 231
+        },
+        {
+          "t": 383.131,
+          "nativeOk": true,
+          "meanAbsError": 4.333,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 4.222
+    },
+    {
+      "id": "c3_meaning",
+      "start": 394.7279999999999,
+      "duration": 51.620000000000005,
+      "frames": [
+        {
+          "t": 410.214,
+          "nativeOk": true,
+          "meanAbsError": 3.151,
+          "maxChannelError": 230
+        },
+        {
+          "t": 420.538,
+          "nativeOk": true,
+          "meanAbsError": 3.219,
+          "maxChannelError": 229
+        },
+        {
+          "t": 430.862,
+          "nativeOk": true,
+          "meanAbsError": 3.158,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.176
+    },
+    {
+      "id": "c3_size",
+      "start": 445.54799999999994,
+      "duration": 31.672,
+      "frames": [
+        {
+          "t": 455.05,
+          "nativeOk": true,
+          "meanAbsError": 3.391,
+          "maxChannelError": 230
+        },
+        {
+          "t": 461.384,
+          "nativeOk": true,
+          "meanAbsError": 4.07,
+          "maxChannelError": 230
+        },
+        {
+          "t": 467.718,
+          "nativeOk": true,
+          "meanAbsError": 3.254,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.572
+    },
+    {
+      "id": "card4",
+      "start": 476.61999999999995,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 478.18,
+          "nativeOk": true,
+          "meanAbsError": 1.913,
+          "maxChannelError": 160
+        },
+        {
+          "t": 479.22,
+          "nativeOk": true,
+          "meanAbsError": 1.942,
+          "maxChannelError": 179
+        },
+        {
+          "t": 480.26,
+          "nativeOk": true,
+          "meanAbsError": 2.001,
+          "maxChannelError": 170
+        }
+      ],
+      "meanAbsError": 1.952
+    },
+    {
+      "id": "c4_shapes",
+      "start": 481.0199999999999,
+      "duration": 43.895,
+      "frames": [
+        {
+          "t": 494.188,
+          "nativeOk": true,
+          "meanAbsError": 2.604,
+          "maxChannelError": 229
+        },
+        {
+          "t": 502.967,
+          "nativeOk": true,
+          "meanAbsError": 3.177,
+          "maxChannelError": 230
+        },
+        {
+          "t": 511.746,
+          "nativeOk": true,
+          "meanAbsError": 3.724,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.168
+    },
+    {
+      "id": "c4_dot",
+      "start": 524.115,
+      "duration": 41.067,
+      "frames": [
+        {
+          "t": 536.435,
+          "nativeOk": true,
+          "meanAbsError": 2.722,
+          "maxChannelError": 230
+        },
+        {
+          "t": 544.649,
+          "nativeOk": true,
+          "meanAbsError": 2.956,
+          "maxChannelError": 230
+        },
+        {
+          "t": 552.862,
+          "nativeOk": true,
+          "meanAbsError": 2.385,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 2.688
+    },
+    {
+      "id": "c4_linear",
+      "start": 564.3820000000001,
+      "duration": 50.251000000000005,
+      "frames": [
+        {
+          "t": 579.457,
+          "nativeOk": true,
+          "meanAbsError": 3.354,
+          "maxChannelError": 230
+        },
+        {
+          "t": 589.508,
+          "nativeOk": true,
+          "meanAbsError": 3.36,
+          "maxChannelError": 230
+        },
+        {
+          "t": 599.558,
+          "nativeOk": true,
+          "meanAbsError": 3.189,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.301
+    },
+    {
+      "id": "c4_nonlin",
+      "start": 613.8330000000001,
+      "duration": 39.241,
+      "frames": [
+        {
+          "t": 625.605,
+          "nativeOk": true,
+          "meanAbsError": 2.668,
+          "maxChannelError": 229
+        },
+        {
+          "t": 633.454,
+          "nativeOk": true,
+          "meanAbsError": 2.93,
+          "maxChannelError": 229
+        },
+        {
+          "t": 641.302,
+          "nativeOk": true,
+          "meanAbsError": 2.819,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 2.806
+    },
+    {
+      "id": "card5",
+      "start": 652.474,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 654.034,
+          "nativeOk": true,
+          "meanAbsError": 1.578,
+          "maxChannelError": 164
+        },
+        {
+          "t": 655.074,
+          "nativeOk": true,
+          "meanAbsError": 1.601,
+          "maxChannelError": 181
+        },
+        {
+          "t": 656.114,
+          "nativeOk": true,
+          "meanAbsError": 1.65,
+          "maxChannelError": 172
+        }
+      ],
+      "meanAbsError": 1.61
+    },
+    {
+      "id": "c5_why",
+      "start": 656.8740000000001,
+      "duration": 37.382,
+      "frames": [
+        {
+          "t": 668.089,
+          "nativeOk": true,
+          "meanAbsError": 3.38,
+          "maxChannelError": 230
+        },
+        {
+          "t": 675.565,
+          "nativeOk": true,
+          "meanAbsError": 3.357,
+          "maxChannelError": 230
+        },
+        {
+          "t": 683.041,
+          "nativeOk": true,
+          "meanAbsError": 3.402,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.38
+    },
+    {
+      "id": "c5_qkv",
+      "start": 693.4560000000001,
+      "duration": 39.964,
+      "frames": [
+        {
+          "t": 705.445,
+          "nativeOk": true,
+          "meanAbsError": 3.503,
+          "maxChannelError": 229
+        },
+        {
+          "t": 713.438,
+          "nativeOk": true,
+          "meanAbsError": 3.302,
+          "maxChannelError": 230
+        },
+        {
+          "t": 721.431,
+          "nativeOk": true,
+          "meanAbsError": 3.357,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.387
+    },
+    {
+      "id": "c5_scores",
+      "start": 732.6200000000001,
+      "duration": 51.870000000000005,
+      "frames": [
+        {
+          "t": 748.181,
+          "nativeOk": true,
+          "meanAbsError": 3.199,
+          "maxChannelError": 230
+        },
+        {
+          "t": 758.555,
+          "nativeOk": true,
+          "meanAbsError": 4.092,
+          "maxChannelError": 230
+        },
+        {
+          "t": 768.929,
+          "nativeOk": true,
+          "meanAbsError": 4.019,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.77
+    },
+    {
+      "id": "c5_mix",
+      "start": 783.6900000000002,
+      "duration": 51.969,
+      "frames": [
+        {
+          "t": 799.281,
+          "nativeOk": true,
+          "meanAbsError": 3.348,
+          "maxChannelError": 231
+        },
+        {
+          "t": 809.675,
+          "nativeOk": true,
+          "meanAbsError": 2.812,
+          "maxChannelError": 218
+        },
+        {
+          "t": 820.068,
+          "nativeOk": true,
+          "meanAbsError": 3.632,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.264
+    },
+    {
+      "id": "c5_heads",
+      "start": 834.8590000000003,
+      "duration": 55.536,
+      "frames": [
+        {
+          "t": 851.52,
+          "nativeOk": true,
+          "meanAbsError": 3.196,
+          "maxChannelError": 230
+        },
+        {
+          "t": 862.627,
+          "nativeOk": true,
+          "meanAbsError": 3.967,
+          "maxChannelError": 230
+        },
+        {
+          "t": 873.734,
+          "nativeOk": true,
+          "meanAbsError": 3.986,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.716
+    },
+    {
+      "id": "c5_bidir",
+      "start": 889.5950000000003,
+      "duration": 46.727,
+      "frames": [
+        {
+          "t": 903.613,
+          "nativeOk": true,
+          "meanAbsError": 3.22,
+          "maxChannelError": 230
+        },
+        {
+          "t": 912.959,
+          "nativeOk": true,
+          "meanAbsError": 3.116,
+          "maxChannelError": 229
+        },
+        {
+          "t": 922.304,
+          "nativeOk": true,
+          "meanAbsError": 3.262,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.199
+    },
+    {
+      "id": "card6",
+      "start": 935.7220000000002,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 937.282,
+          "nativeOk": true,
+          "meanAbsError": 1.982,
+          "maxChannelError": 160
+        },
+        {
+          "t": 938.322,
+          "nativeOk": true,
+          "meanAbsError": 2.004,
+          "maxChannelError": 177
+        },
+        {
+          "t": 939.362,
+          "nativeOk": true,
+          "meanAbsError": 2.043,
+          "maxChannelError": 167
+        }
+      ],
+      "meanAbsError": 2.01
+    },
+    {
+      "id": "c6_block",
+      "start": 940.1220000000004,
+      "duration": 39.278,
+      "frames": [
+        {
+          "t": 951.905,
+          "nativeOk": true,
+          "meanAbsError": 3.578,
+          "maxChannelError": 231
+        },
+        {
+          "t": 959.761,
+          "nativeOk": true,
+          "meanAbsError": 3.158,
+          "maxChannelError": 231
+        },
+        {
+          "t": 967.617,
+          "nativeOk": true,
+          "meanAbsError": 3.434,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.39
+    },
+    {
+      "id": "c6_ln",
+      "start": 978.6000000000004,
+      "duration": 61.337,
+      "frames": [
+        {
+          "t": 997.001,
+          "nativeOk": true,
+          "meanAbsError": 3.454,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1009.269,
+          "nativeOk": true,
+          "meanAbsError": 3.042,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1021.536,
+          "nativeOk": true,
+          "meanAbsError": 2.753,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.083
+    },
+    {
+      "id": "c6_res",
+      "start": 1039.1370000000004,
+      "duration": 31.047,
+      "frames": [
+        {
+          "t": 1048.451,
+          "nativeOk": true,
+          "meanAbsError": 3.468,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1054.661,
+          "nativeOk": true,
+          "meanAbsError": 3.579,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1060.87,
+          "nativeOk": true,
+          "meanAbsError": 3.07,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.372
+    },
+    {
+      "id": "c6_ffn",
+      "start": 1069.3840000000005,
+      "duration": 48.362,
+      "frames": [
+        {
+          "t": 1083.893,
+          "nativeOk": true,
+          "meanAbsError": 3.148,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1093.565,
+          "nativeOk": true,
+          "meanAbsError": 3.397,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1103.237,
+          "nativeOk": true,
+          "meanAbsError": 3.793,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.446
+    },
+    {
+      "id": "c6_do",
+      "start": 1116.9460000000006,
+      "duration": 25.296000000000003,
+      "frames": [
+        {
+          "t": 1124.535,
+          "nativeOk": true,
+          "meanAbsError": 3.855,
+          "maxChannelError": 232
+        },
+        {
+          "t": 1129.594,
+          "nativeOk": true,
+          "meanAbsError": 3.658,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1134.653,
+          "nativeOk": true,
+          "meanAbsError": 3.772,
+          "maxChannelError": 237
+        }
+      ],
+      "meanAbsError": 3.762
+    },
+    {
+      "id": "c6_stack",
+      "start": 1141.4420000000007,
+      "duration": 39.673,
+      "frames": [
+        {
+          "t": 1153.344,
+          "nativeOk": true,
+          "meanAbsError": 4.118,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1161.279,
+          "nativeOk": true,
+          "meanAbsError": 4.285,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1169.213,
+          "nativeOk": true,
+          "meanAbsError": 4.842,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 4.415
+    },
+    {
+      "id": "card7",
+      "start": 1180.5150000000008,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1182.075,
+          "nativeOk": true,
+          "meanAbsError": 1.658,
+          "maxChannelError": 173
+        },
+        {
+          "t": 1183.115,
+          "nativeOk": true,
+          "meanAbsError": 1.682,
+          "maxChannelError": 189
+        },
+        {
+          "t": 1184.155,
+          "nativeOk": true,
+          "meanAbsError": 1.75,
+          "maxChannelError": 176
+        }
+      ],
+      "meanAbsError": 1.697
+    },
+    {
+      "id": "c7_pointer",
+      "start": 1184.9150000000009,
+      "duration": 47.926,
+      "frames": [
+        {
+          "t": 1199.293,
+          "nativeOk": true,
+          "meanAbsError": 4.379,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1208.878,
+          "nativeOk": true,
+          "meanAbsError": 4.718,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1218.463,
+          "nativeOk": true,
+          "meanAbsError": 5.018,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 4.705
+    },
+    {
+      "id": "c7_relu",
+      "start": 1232.0410000000008,
+      "duration": 33.931000000000004,
+      "frames": [
+        {
+          "t": 1242.22,
+          "nativeOk": true,
+          "meanAbsError": 3.077,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1249.007,
+          "nativeOk": true,
+          "meanAbsError": 3.151,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1255.793,
+          "nativeOk": true,
+          "meanAbsError": 3.204,
+          "maxChannelError": 228
+        }
+      ],
+      "meanAbsError": 3.144
+    },
+    {
+      "id": "c7_softmax",
+      "start": 1265.172000000001,
+      "duration": 46.411,
+      "frames": [
+        {
+          "t": 1279.095,
+          "nativeOk": true,
+          "meanAbsError": 2.993,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1288.378,
+          "nativeOk": true,
+          "meanAbsError": 3.222,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1297.66,
+          "nativeOk": true,
+          "meanAbsError": 3.481,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.232
+    },
+    {
+      "id": "c7_mask",
+      "start": 1310.783000000001,
+      "duration": 36.938,
+      "frames": [
+        {
+          "t": 1321.864,
+          "nativeOk": true,
+          "meanAbsError": 3.236,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1329.252,
+          "nativeOk": true,
+          "meanAbsError": 3.657,
+          "maxChannelError": 228
+        },
+        {
+          "t": 1336.64,
+          "nativeOk": true,
+          "meanAbsError": 3.503,
+          "maxChannelError": 228
+        }
+      ],
+      "meanAbsError": 3.465
+    },
+    {
+      "id": "card8",
+      "start": 1347.1210000000012,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1348.681,
+          "nativeOk": true,
+          "meanAbsError": 1.538,
+          "maxChannelError": 178
+        },
+        {
+          "t": 1349.721,
+          "nativeOk": true,
+          "meanAbsError": 1.568,
+          "maxChannelError": 197
+        },
+        {
+          "t": 1350.761,
+          "nativeOk": true,
+          "meanAbsError": 1.629,
+          "maxChannelError": 185
+        }
+      ],
+      "meanAbsError": 1.578
+    },
+    {
+      "id": "c8_pool",
+      "start": 1351.521000000001,
+      "duration": 37.882,
+      "frames": [
+        {
+          "t": 1362.886,
+          "nativeOk": true,
+          "meanAbsError": 3.372,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1370.462,
+          "nativeOk": true,
+          "meanAbsError": 3.299,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1378.038,
+          "nativeOk": true,
+          "meanAbsError": 3.002,
+          "maxChannelError": 214
+        }
+      ],
+      "meanAbsError": 3.224
+    },
+    {
+      "id": "c8_mlp",
+      "start": 1388.6030000000014,
+      "duration": 36.151,
+      "frames": [
+        {
+          "t": 1399.448,
+          "nativeOk": true,
+          "meanAbsError": 3.018,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1406.679,
+          "nativeOk": true,
+          "meanAbsError": 3.495,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1413.909,
+          "nativeOk": true,
+          "meanAbsError": 2.359,
+          "maxChannelError": 206
+        }
+      ],
+      "meanAbsError": 2.957
+    },
+    {
+      "id": "c8_target",
+      "start": 1423.9540000000015,
+      "duration": 43.211,
+      "frames": [
+        {
+          "t": 1436.917,
+          "nativeOk": true,
+          "meanAbsError": 2.946,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1445.56,
+          "nativeOk": true,
+          "meanAbsError": 3.124,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1454.202,
+          "nativeOk": true,
+          "meanAbsError": 2.952,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.007
+    },
+    {
+      "id": "card9",
+      "start": 1466.5650000000016,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1468.125,
+          "nativeOk": true,
+          "meanAbsError": 1.554,
+          "maxChannelError": 174
+        },
+        {
+          "t": 1469.165,
+          "nativeOk": true,
+          "meanAbsError": 1.573,
+          "maxChannelError": 193
+        },
+        {
+          "t": 1470.205,
+          "nativeOk": true,
+          "meanAbsError": 1.639,
+          "maxChannelError": 183
+        }
+      ],
+      "meanAbsError": 1.589
+    },
+    {
+      "id": "c9_ce",
+      "start": 1470.9650000000015,
+      "duration": 54.425,
+      "frames": [
+        {
+          "t": 1487.293,
+          "nativeOk": true,
+          "meanAbsError": 3.527,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1498.178,
+          "nativeOk": true,
+          "meanAbsError": 3.4,
+          "maxChannelError": 236
+        },
+        {
+          "t": 1509.063,
+          "nativeOk": true,
+          "meanAbsError": 4.282,
+          "maxChannelError": 239
+        }
+      ],
+      "meanAbsError": 3.736
+    },
+    {
+      "id": "c9_smooth",
+      "start": 1524.5900000000015,
+      "duration": 51.245000000000005,
+      "frames": [
+        {
+          "t": 1539.964,
+          "nativeOk": true,
+          "meanAbsError": 3.184,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1550.213,
+          "nativeOk": true,
+          "meanAbsError": 3.677,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1560.462,
+          "nativeOk": true,
+          "meanAbsError": 3.603,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.488
+    },
+    {
+      "id": "c9_total",
+      "start": 1575.035000000002,
+      "duration": 44.702,
+      "frames": [
+        {
+          "t": 1588.446,
+          "nativeOk": true,
+          "meanAbsError": 3.174,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1597.386,
+          "nativeOk": true,
+          "meanAbsError": 2.788,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1606.326,
+          "nativeOk": true,
+          "meanAbsError": 3.735,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.232
+    },
+    {
+      "id": "c9_meters",
+      "start": 1618.937000000002,
+      "duration": 38.974,
+      "frames": [
+        {
+          "t": 1630.629,
+          "nativeOk": true,
+          "meanAbsError": 3.276,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1638.424,
+          "nativeOk": true,
+          "meanAbsError": 3.567,
+          "maxChannelError": 238
+        },
+        {
+          "t": 1646.219,
+          "nativeOk": true,
+          "meanAbsError": 4.377,
+          "maxChannelError": 232
+        }
+      ],
+      "meanAbsError": 3.74
+    },
+    {
+      "id": "card10",
+      "start": 1657.311000000002,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1658.871,
+          "nativeOk": true,
+          "meanAbsError": 1.843,
+          "maxChannelError": 153
+        },
+        {
+          "t": 1659.911,
+          "nativeOk": true,
+          "meanAbsError": 1.88,
+          "maxChannelError": 178
+        },
+        {
+          "t": 1660.951,
+          "nativeOk": true,
+          "meanAbsError": 1.939,
+          "maxChannelError": 167
+        }
+      ],
+      "meanAbsError": 1.887
+    },
+    {
+      "id": "c10_slope",
+      "start": 1661.711000000002,
+      "duration": 42.438,
+      "frames": [
+        {
+          "t": 1674.442,
+          "nativeOk": true,
+          "meanAbsError": 2.94,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1682.93,
+          "nativeOk": true,
+          "meanAbsError": 3.09,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1691.418,
+          "nativeOk": true,
+          "meanAbsError": 3.965,
+          "maxChannelError": 236
+        }
+      ],
+      "meanAbsError": 3.332
+    },
+    {
+      "id": "c10_chain",
+      "start": 1703.3490000000022,
+      "duration": 63.703,
+      "frames": [
+        {
+          "t": 1722.46,
+          "nativeOk": true,
+          "meanAbsError": 3.61,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1735.201,
+          "nativeOk": true,
+          "meanAbsError": 3.312,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1747.941,
+          "nativeOk": true,
+          "meanAbsError": 3.176,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.366
+    },
+    {
+      "id": "c10_through",
+      "start": 1766.2520000000022,
+      "duration": 54.227,
+      "frames": [
+        {
+          "t": 1782.52,
+          "nativeOk": true,
+          "meanAbsError": 4.292,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1793.366,
+          "nativeOk": true,
+          "meanAbsError": 3.741,
+          "maxChannelError": 205
+        },
+        {
+          "t": 1804.211,
+          "nativeOk": true,
+          "meanAbsError": 3.785,
+          "maxChannelError": 218
+        }
+      ],
+      "meanAbsError": 3.939
+    },
+    {
+      "id": "c10_shared",
+      "start": 1819.6790000000024,
+      "duration": 32.993,
+      "frames": [
+        {
+          "t": 1829.577,
+          "nativeOk": true,
+          "meanAbsError": 3.727,
+          "maxChannelError": 229
+        },
+        {
+          "t": 1836.176,
+          "nativeOk": true,
+          "meanAbsError": 3.487,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1842.774,
+          "nativeOk": true,
+          "meanAbsError": 4.286,
+          "maxChannelError": 232
+        }
+      ],
+      "meanAbsError": 3.833
+    },
+    {
+      "id": "card11",
+      "start": 1852.0720000000024,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 1853.632,
+          "nativeOk": true,
+          "meanAbsError": 1.657,
+          "maxChannelError": 177
+        },
+        {
+          "t": 1854.672,
+          "nativeOk": true,
+          "meanAbsError": 1.677,
+          "maxChannelError": 188
+        },
+        {
+          "t": 1855.712,
+          "nativeOk": true,
+          "meanAbsError": 1.73,
+          "maxChannelError": 176
+        }
+      ],
+      "meanAbsError": 1.688
+    },
+    {
+      "id": "c11_lr",
+      "start": 1856.4720000000025,
+      "duration": 34.190000000000005,
+      "frames": [
+        {
+          "t": 1866.729,
+          "nativeOk": true,
+          "meanAbsError": 3.245,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1873.567,
+          "nativeOk": true,
+          "meanAbsError": 2.713,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1880.405,
+          "nativeOk": true,
+          "meanAbsError": 3.102,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.02
+    },
+    {
+      "id": "c11_adam",
+      "start": 1889.8620000000024,
+      "duration": 61.035,
+      "frames": [
+        {
+          "t": 1908.173,
+          "nativeOk": true,
+          "meanAbsError": 3.28,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1920.38,
+          "nativeOk": true,
+          "meanAbsError": 3.55,
+          "maxChannelError": 231
+        },
+        {
+          "t": 1932.587,
+          "nativeOk": true,
+          "meanAbsError": 4.508,
+          "maxChannelError": 232
+        }
+      ],
+      "meanAbsError": 3.779
+    },
+    {
+      "id": "c11_sched",
+      "start": 1950.0970000000027,
+      "duration": 49.828,
+      "frames": [
+        {
+          "t": 1965.045,
+          "nativeOk": true,
+          "meanAbsError": 3.075,
+          "maxChannelError": 228
+        },
+        {
+          "t": 1975.011,
+          "nativeOk": true,
+          "meanAbsError": 3.085,
+          "maxChannelError": 230
+        },
+        {
+          "t": 1984.977,
+          "nativeOk": true,
+          "meanAbsError": 3.082,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 3.081
+    },
+    {
+      "id": "c11_loop",
+      "start": 1999.1250000000027,
+      "duration": 33.783,
+      "frames": [
+        {
+          "t": 2009.26,
+          "nativeOk": true,
+          "meanAbsError": 3.595,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2016.017,
+          "nativeOk": true,
+          "meanAbsError": 3.565,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2022.773,
+          "nativeOk": true,
+          "meanAbsError": 3.426,
+          "maxChannelError": 228
+        }
+      ],
+      "meanAbsError": 3.529
+    },
+    {
+      "id": "card12",
+      "start": 2032.3080000000027,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2033.868,
+          "nativeOk": true,
+          "meanAbsError": 1.702,
+          "maxChannelError": 175
+        },
+        {
+          "t": 2034.908,
+          "nativeOk": true,
+          "meanAbsError": 1.716,
+          "maxChannelError": 188
+        },
+        {
+          "t": 2035.948,
+          "nativeOk": true,
+          "meanAbsError": 1.752,
+          "maxChannelError": 178
+        }
+      ],
+      "meanAbsError": 1.723
+    },
+    {
+      "id": "c12_bits",
+      "start": 2036.7080000000028,
+      "duration": 44.742,
+      "frames": [
+        {
+          "t": 2050.131,
+          "nativeOk": true,
+          "meanAbsError": 2.861,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2059.079,
+          "nativeOk": true,
+          "meanAbsError": 3.772,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2068.027,
+          "nativeOk": true,
+          "meanAbsError": 3.258,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.297
+    },
+    {
+      "id": "c12_nan",
+      "start": 2080.650000000003,
+      "duration": 52.690000000000005,
+      "frames": [
+        {
+          "t": 2096.457,
+          "nativeOk": true,
+          "meanAbsError": 3.531,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2106.995,
+          "nativeOk": true,
+          "meanAbsError": 3.406,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2117.533,
+          "nativeOk": true,
+          "meanAbsError": 3.693,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.543
+    },
+    {
+      "id": "c12_eps",
+      "start": 2132.5400000000027,
+      "duration": 48.438,
+      "frames": [
+        {
+          "t": 2147.071,
+          "nativeOk": true,
+          "meanAbsError": 4.201,
+          "maxChannelError": 244
+        },
+        {
+          "t": 2156.759,
+          "nativeOk": true,
+          "meanAbsError": 3.898,
+          "maxChannelError": 242
+        },
+        {
+          "t": 2166.447,
+          "nativeOk": true,
+          "meanAbsError": 4.385,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 4.161
+    },
+    {
+      "id": "c12_fixes",
+      "start": 2180.1780000000026,
+      "duration": 47.578,
+      "frames": [
+        {
+          "t": 2194.451,
+          "nativeOk": true,
+          "meanAbsError": 4.68,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2203.967,
+          "nativeOk": true,
+          "meanAbsError": 4.677,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2213.483,
+          "nativeOk": true,
+          "meanAbsError": 3.645,
+          "maxChannelError": 222
+        }
+      ],
+      "meanAbsError": 4.334
+    },
+    {
+      "id": "card13",
+      "start": 2227.1560000000027,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2228.716,
+          "nativeOk": true,
+          "meanAbsError": 1.756,
+          "maxChannelError": 182
+        },
+        {
+          "t": 2229.756,
+          "nativeOk": true,
+          "meanAbsError": 1.759,
+          "maxChannelError": 186
+        },
+        {
+          "t": 2230.796,
+          "nativeOk": true,
+          "meanAbsError": 1.815,
+          "maxChannelError": 173
+        }
+      ],
+      "meanAbsError": 1.777
+    },
+    {
+      "id": "c13_teacher",
+      "start": 2231.5560000000023,
+      "duration": 39.13,
+      "frames": [
+        {
+          "t": 2243.295,
+          "nativeOk": true,
+          "meanAbsError": 3.497,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2251.121,
+          "nativeOk": true,
+          "meanAbsError": 4.669,
+          "maxChannelError": 245
+        },
+        {
+          "t": 2258.947,
+          "nativeOk": true,
+          "meanAbsError": 4.587,
+          "maxChannelError": 245
+        }
+      ],
+      "meanAbsError": 4.251
+    },
+    {
+      "id": "c13_example",
+      "start": 2269.8860000000022,
+      "duration": 34.025,
+      "frames": [
+        {
+          "t": 2280.094,
+          "nativeOk": true,
+          "meanAbsError": 2.999,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2286.899,
+          "nativeOk": true,
+          "meanAbsError": 3.239,
+          "maxChannelError": 218
+        },
+        {
+          "t": 2293.704,
+          "nativeOk": true,
+          "meanAbsError": 4.776,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.671
+    },
+    {
+      "id": "c13_epochs",
+      "start": 2303.111000000002,
+      "duration": 37.407,
+      "frames": [
+        {
+          "t": 2314.333,
+          "nativeOk": true,
+          "meanAbsError": 3.757,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2321.815,
+          "nativeOk": true,
+          "meanAbsError": 4.549,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2329.296,
+          "nativeOk": true,
+          "meanAbsError": 4.676,
+          "maxChannelError": 231
+        }
+      ],
+      "meanAbsError": 4.327
+    },
+    {
+      "id": "c13_gap",
+      "start": 2339.718000000002,
+      "duration": 68.958,
+      "frames": [
+        {
+          "t": 2360.405,
+          "nativeOk": true,
+          "meanAbsError": 4.07,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2374.197,
+          "nativeOk": true,
+          "meanAbsError": 3.208,
+          "maxChannelError": 228
+        },
+        {
+          "t": 2387.989,
+          "nativeOk": true,
+          "meanAbsError": 3.362,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.547
+    },
+    {
+      "id": "card14",
+      "start": 2408.0760000000023,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2409.636,
+          "nativeOk": true,
+          "meanAbsError": 1.732,
+          "maxChannelError": 155
+        },
+        {
+          "t": 2410.676,
+          "nativeOk": true,
+          "meanAbsError": 1.745,
+          "maxChannelError": 177
+        },
+        {
+          "t": 2411.716,
+          "nativeOk": true,
+          "meanAbsError": 1.798,
+          "maxChannelError": 166
+        }
+      ],
+      "meanAbsError": 1.758
+    },
+    {
+      "id": "c14_protocol",
+      "start": 2412.476000000002,
+      "duration": 48.381,
+      "frames": [
+        {
+          "t": 2426.99,
+          "nativeOk": true,
+          "meanAbsError": 3.531,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2436.667,
+          "nativeOk": true,
+          "meanAbsError": 3.147,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2446.343,
+          "nativeOk": true,
+          "meanAbsError": 4.065,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.581
+    },
+    {
+      "id": "c14_noise",
+      "start": 2460.0570000000016,
+      "duration": 43.14,
+      "frames": [
+        {
+          "t": 2472.999,
+          "nativeOk": true,
+          "meanAbsError": 3.614,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2481.627,
+          "nativeOk": true,
+          "meanAbsError": 2.165,
+          "maxChannelError": 136
+        },
+        {
+          "t": 2490.255,
+          "nativeOk": true,
+          "meanAbsError": 3.09,
+          "maxChannelError": 242
+        }
+      ],
+      "meanAbsError": 2.956
+    },
+    {
+      "id": "card15",
+      "start": 2502.5970000000016,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2504.157,
+          "nativeOk": true,
+          "meanAbsError": 1.613,
+          "maxChannelError": 169
+        },
+        {
+          "t": 2505.197,
+          "nativeOk": true,
+          "meanAbsError": 1.639,
+          "maxChannelError": 198
+        },
+        {
+          "t": 2506.237,
+          "nativeOk": true,
+          "meanAbsError": 1.703,
+          "maxChannelError": 184
+        }
+      ],
+      "meanAbsError": 1.652
+    },
+    {
+      "id": "c15_why",
+      "start": 2506.997000000001,
+      "duration": 36.834,
+      "frames": [
+        {
+          "t": 2518.047,
+          "nativeOk": true,
+          "meanAbsError": 2.851,
+          "maxChannelError": 228
+        },
+        {
+          "t": 2525.414,
+          "nativeOk": true,
+          "meanAbsError": 3.68,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2532.781,
+          "nativeOk": true,
+          "meanAbsError": 3.52,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.35
+    },
+    {
+      "id": "c15_puct",
+      "start": 2543.031000000001,
+      "duration": 56.164,
+      "frames": [
+        {
+          "t": 2559.88,
+          "nativeOk": true,
+          "meanAbsError": 3.705,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2571.113,
+          "nativeOk": true,
+          "meanAbsError": 3.397,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2582.346,
+          "nativeOk": true,
+          "meanAbsError": 4.007,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.703
+    },
+    {
+      "id": "c15_leaf",
+      "start": 2598.395000000001,
+      "duration": 47.917,
+      "frames": [
+        {
+          "t": 2612.77,
+          "nativeOk": true,
+          "meanAbsError": 3.543,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2622.354,
+          "nativeOk": true,
+          "meanAbsError": 4.223,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2631.937,
+          "nativeOk": true,
+          "meanAbsError": 4.947,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 4.238
+    },
+    {
+      "id": "c15_visits",
+      "start": 2645.5120000000006,
+      "duration": 37.675,
+      "frames": [
+        {
+          "t": 2656.815,
+          "nativeOk": true,
+          "meanAbsError": 3.665,
+          "maxChannelError": 228
+        },
+        {
+          "t": 2664.35,
+          "nativeOk": true,
+          "meanAbsError": 3.696,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2671.885,
+          "nativeOk": true,
+          "meanAbsError": 3.544,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.635
+    },
+    {
+      "id": "card16",
+      "start": 2682.587000000001,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2684.147,
+          "nativeOk": true,
+          "meanAbsError": 1.737,
+          "maxChannelError": 154
+        },
+        {
+          "t": 2685.187,
+          "nativeOk": true,
+          "meanAbsError": 1.774,
+          "maxChannelError": 185
+        },
+        {
+          "t": 2686.227,
+          "nativeOk": true,
+          "meanAbsError": 1.852,
+          "maxChannelError": 168
+        }
+      ],
+      "meanAbsError": 1.788
+    },
+    {
+      "id": "c16_loop",
+      "start": 2686.9870000000005,
+      "duration": 58.041,
+      "frames": [
+        {
+          "t": 2704.399,
+          "nativeOk": true,
+          "meanAbsError": 2.95,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2716.008,
+          "nativeOk": true,
+          "meanAbsError": 2.861,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2727.616,
+          "nativeOk": true,
+          "meanAbsError": 3.796,
+          "maxChannelError": 229
+        }
+      ],
+      "meanAbsError": 3.202
+    },
+    {
+      "id": "c16_targets",
+      "start": 2744.2280000000005,
+      "duration": 39.576,
+      "frames": [
+        {
+          "t": 2756.101,
+          "nativeOk": true,
+          "meanAbsError": 4.951,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2764.016,
+          "nativeOk": true,
+          "meanAbsError": 4.357,
+          "maxChannelError": 230
+        },
+        {
+          "t": 2771.931,
+          "nativeOk": true,
+          "meanAbsError": 4.467,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 4.592
+    },
+    {
+      "id": "c16_diffs",
+      "start": 2783.0040000000004,
+      "duration": 58.502,
+      "frames": [
+        {
+          "t": 2800.555,
+          "nativeOk": true,
+          "meanAbsError": 3.573,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2812.255,
+          "nativeOk": true,
+          "meanAbsError": 3.859,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2823.955,
+          "nativeOk": true,
+          "meanAbsError": 4.123,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 3.852
+    },
+    {
+      "id": "card17",
+      "start": 2840.9060000000004,
+      "duration": 5.2,
+      "frames": [
+        {
+          "t": 2842.466,
+          "nativeOk": true,
+          "meanAbsError": 1.922,
+          "maxChannelError": 189
+        },
+        {
+          "t": 2843.506,
+          "nativeOk": true,
+          "meanAbsError": 1.925,
+          "maxChannelError": 189
+        },
+        {
+          "t": 2844.546,
+          "nativeOk": true,
+          "meanAbsError": 1.995,
+          "maxChannelError": 180
+        }
+      ],
+      "meanAbsError": 1.947
+    },
+    {
+      "id": "c17_forward",
+      "start": 2845.306,
+      "duration": 38.176,
+      "frames": [
+        {
+          "t": 2856.759,
+          "nativeOk": true,
+          "meanAbsError": 3.309,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2864.394,
+          "nativeOk": true,
+          "meanAbsError": 3.344,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2872.029,
+          "nativeOk": true,
+          "meanAbsError": 3.73,
+          "maxChannelError": 232
+        }
+      ],
+      "meanAbsError": 3.461
+    },
+    {
+      "id": "c17_back",
+      "start": 2882.682,
+      "duration": 35.303000000000004,
+      "frames": [
+        {
+          "t": 2893.273,
+          "nativeOk": true,
+          "meanAbsError": 3.836,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2900.333,
+          "nativeOk": true,
+          "meanAbsError": 4.254,
+          "maxChannelError": 231
+        },
+        {
+          "t": 2907.394,
+          "nativeOk": true,
+          "meanAbsError": 3.974,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 4.021
+    },
+    {
+      "id": "c17_zoom",
+      "start": 2917.1849999999995,
+      "duration": 41.244,
+      "frames": [
+        {
+          "t": 2929.558,
+          "nativeOk": true,
+          "meanAbsError": 3.632,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2937.807,
+          "nativeOk": true,
+          "meanAbsError": 4.289,
+          "maxChannelError": 229
+        },
+        {
+          "t": 2946.056,
+          "nativeOk": true,
+          "meanAbsError": 4.477,
+          "maxChannelError": 230
+        }
+      ],
+      "meanAbsError": 4.133
+    }
+  ],
+  "summary": {
+    "sceneCount": 83,
+    "sampleCount": 249,
+    "failures": 0,
+    "medianSceneMeanAbsError": 3.35,
+    "worstScene": {
+      "id": "c7_pointer",
+      "meanAbsError": 4.705
+    },
+    "overThreshold": []
+  }
+}
