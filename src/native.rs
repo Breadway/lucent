@@ -733,7 +733,7 @@ impl Gpu {
                 },
             );
             let hardware = !matches!(adapter_info.device_type, wgpu::DeviceType::Cpu);
-            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","blend-lighter","blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
+            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
             Ok(Self {
                 device,
                 queue,
@@ -1746,6 +1746,10 @@ impl Renderer {
         let t_read = Instant::now();
         let bytes = self.gpu.read(&target, 8)?;
         self.prof.add("readback", t_read);
+        let bytes = match graph.get("bloom") {
+            Some(bloom) if !bloom.is_null() => apply_frame_bloom(bytes, bloom, width, height)?,
+            _ => bytes,
+        };
         if let Some(grain) = graph.get("grain") {
             apply_frame_grain(bytes, grain, width, height)
         } else {
@@ -1846,6 +1850,162 @@ impl Renderer {
         self.prof.flush();
     }
 }
+/// Frame-level bloom: bright pass with a soft luminance knee, separable
+/// Gaussian blur at quarter resolution, bilinear upsample, then additive
+/// composite over the linear frame. Operates once on the composited
+/// RGBA16F frame before frame grain and sRGB encoding; alpha is untouched
+/// and results are not clamped here (encoding clamps). Strength 0 returns
+/// the input bytes unchanged after validation.
+fn apply_frame_bloom(
+    mut bytes: Vec<u8>,
+    bloom: &Value,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>> {
+    let invalid = || anyhow::anyhow!("Invalid frame bloom parameters");
+    let obj = bloom.as_object().ok_or_else(invalid)?;
+    if obj.keys().any(|k| !["threshold", "strength", "radius"].contains(&k.as_str())) {
+        return Err(invalid());
+    }
+    let num = |key: &str, default: f64| -> Result<f64> {
+        match obj.get(key) {
+            None => Ok(default),
+            Some(v) => v.as_f64().ok_or_else(invalid),
+        }
+    };
+    let (threshold, strength, radius) = (num("threshold", 0.75)?, num("strength", 0.6)?, num("radius", 16.)?);
+    if !threshold.is_finite()
+        || !(0.0..=1.0).contains(&threshold)
+        || !strength.is_finite()
+        || !(0.0..=4.0).contains(&strength)
+        || !radius.is_finite()
+        || !(0.0..=64.0).contains(&radius)
+    {
+        return Err(invalid());
+    }
+    if strength == 0. {
+        return Ok(bytes);
+    }
+    let (threshold, strength, radius) = (threshold as f32, strength as f32, radius as f32);
+    let decode = |data: &[u8], x: u32, y: u32| -> [f32; 3] {
+        let i = (y * width + x) as usize * 8;
+        [0, 1, 2].map(|c| f16::from_le_bytes([data[i + c * 2], data[i + c * 2 + 1]]).to_f32())
+    };
+    let knee = |lum: f32| -> f32 {
+        if threshold >= 1. {
+            return if lum >= 1. { 1. } else { 0. };
+        }
+        let t = ((lum - threshold) / (1. - threshold)).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let (qw, qh) = ((width + 3) / 4, (height + 3) / 4);
+    let mut small = vec![0f32; (qw * qh * 3) as usize];
+    for by in 0..qh {
+        for bx in 0..qw {
+            let mut acc = [0f32; 3];
+            let mut count = 0f32;
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let (x, y) = (bx * 4 + dx, by * 4 + dy);
+                    if x >= width || y >= height {
+                        continue;
+                    }
+                    let rgb = decode(&bytes, x, y);
+                    let lum = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+                    let k = knee(lum);
+                    for c in 0..3 {
+                        acc[c] += rgb[c] * k;
+                    }
+                    count += 1.;
+                }
+            }
+            if count > 0. {
+                let o = (by * qw + bx) as usize * 3;
+                for c in 0..3 {
+                    small[o + c] = acc[c] / count;
+                }
+            }
+        }
+    }
+    let sigma = radius / 4.;
+    let rq = (3. * sigma).ceil() as i64;
+    let kernel: Vec<f32> = if rq == 0 {
+        vec![1.]
+    } else {
+        let s = sigma as f64;
+        let w: Vec<f64> = (-rq..=rq)
+            .map(|i| (-((i * i) as f64) / (2. * s * s)).exp())
+            .collect();
+        let total: f64 = w.iter().sum();
+        w.into_iter().map(|x| (x / total) as f32).collect()
+    };
+    let taps = 2 * rq as usize + 1;
+    let work = (qw as u64 * qh as u64) * taps as u64 * 2 * 3;
+    if work > MAX_BLUR_WORK {
+        bail!("bloom needs {work} channel taps, above the {MAX_BLUR_WORK} limit");
+    }
+    let sample = |data: &[f32], x: i64, y: i64| -> [f32; 3] {
+        let x = x.clamp(0, qw as i64 - 1) as usize;
+        let y = y.clamp(0, qh as i64 - 1) as usize;
+        let o = (y * qw as usize + x) * 3;
+        [data[o], data[o + 1], data[o + 2]]
+    };
+    let mut mid = vec![0f32; small.len()];
+    for y in 0..qh as i64 {
+        for x in 0..qw as i64 {
+            let mut acc = [0f32; 3];
+            for (j, w) in kernel.iter().enumerate() {
+                let s = sample(&small, x + j as i64 - rq, y);
+                for c in 0..3 {
+                    acc[c] += w * s[c];
+                }
+            }
+            let o = (y as usize * qw as usize + x as usize) * 3;
+            mid[o..o + 3].copy_from_slice(&acc);
+        }
+    }
+    let mut blurred = vec![0f32; small.len()];
+    for y in 0..qh as i64 {
+        for x in 0..qw as i64 {
+            let mut acc = [0f32; 3];
+            for (k2, w) in kernel.iter().enumerate() {
+                let s = sample(&mid, x, y + k2 as i64 - rq);
+                for c in 0..3 {
+                    acc[c] += w * s[c];
+                }
+            }
+            let o = (y as usize * qw as usize + x as usize) * 3;
+            blurred[o..o + 3].copy_from_slice(&acc);
+        }
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let qx = ((x as f32 + 0.5) / 4. - 0.5).clamp(0., (qw - 1) as f32);
+            let qy = ((y as f32 + 0.5) / 4. - 0.5).clamp(0., (qh - 1) as f32);
+            let (x0, y0) = (qx.floor() as i64, qy.floor() as i64);
+            let (fx, fy) = (qx - x0 as f32, qy - y0 as f32);
+            let mut bloom_rgb = [0f32; 3];
+            for (dx, dy, wgt) in [
+                (0i64, 0i64, (1. - fx) * (1. - fy)),
+                (1, 0, fx * (1. - fy)),
+                (0, 1, (1. - fx) * fy),
+                (1, 1, fx * fy),
+            ] {
+                let s = sample(&blurred, x0 + dx, y0 + dy);
+                for c in 0..3 {
+                    bloom_rgb[c] += wgt * s[c];
+                }
+            }
+            let i = (y * width + x) as usize * 8;
+            for c in 0..3 {
+                let v = decode(&bytes, x, y)[c] + bloom_rgb[c] * strength;
+                bytes[i + c * 2..i + c * 2 + 2].copy_from_slice(&f16::from_f32(v).to_le_bytes());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 /// Frame-level film grain, shared with the `svg` leaf routine: a small noise
 /// canvas indexed by the output frame, scaled up without smoothing and blended
 /// with `overlay` in linear light. Operates on the RGBA16F linear-light frame;
@@ -2221,6 +2381,69 @@ mod tests {
             decoded_reference, decoded_fast,
             "decoded hand-off pixels must be identical"
         );
+    }
+
+    fn bloom_frame(width: u32, height: u32, px: impl Fn(u32, u32) -> [f32; 4]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                for v in px(x, y) {
+                    bytes.extend_from_slice(&f16::from_f32(v).to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    fn bloom_px(bytes: &[u8], width: u32, x: u32, y: u32) -> [f32; 3] {
+        let i = (y * width + x) as usize * 8;
+        [0, 1, 2].map(|c| f16::from_le_bytes([bytes[i + c * 2], bytes[i + c * 2 + 1]]).to_f32())
+    }
+
+    #[test]
+    fn bloom_strength_zero_is_identity() {
+        let frame = bloom_frame(16, 12, |x, y| {
+            let v = ((x + y) % 5) as f32 / 5.;
+            [v, v, v, 1.]
+        });
+        let post = json!({"threshold":0.5,"strength":0,"radius":8});
+        assert_eq!(apply_frame_bloom(frame.clone(), &post, 16, 12).unwrap(), frame);
+    }
+
+    #[test]
+    fn bloom_spreads_bright_pixels_and_respects_threshold() {
+        let (w, h) = (64u32, 32u32);
+        let frame = bloom_frame(w, h, |x, y| {
+            let v = if x == 32 && y == 16 { 1. } else { 0. };
+            [v, v, v, 1.]
+        });
+        let post = json!({"threshold":0,"strength":1,"radius":8});
+        let out = apply_frame_bloom(frame, &post, w, h).unwrap();
+        let center = bloom_px(&out, w, 32, 16);
+        let near = bloom_px(&out, w, 36, 16);
+        let far = bloom_px(&out, w, 0, 0);
+        assert!(center[0] > 1., "center gains bloom {center:?}");
+        assert!(near[0] > 0.001, "halo reaches neighbor {near:?}");
+        assert_eq!(far, [0., 0., 0.], "far pixel untouched");
+        // A mid grey frame stays below a high threshold, so nothing blooms.
+        let grey = bloom_frame(w, h, |_, _| [0.5, 0.5, 0.5, 1.]);
+        let high = json!({"threshold":0.9,"strength":1,"radius":8});
+        assert_eq!(apply_frame_bloom(grey.clone(), &high, w, h).unwrap(), grey);
+    }
+
+    #[test]
+    fn bloom_rejects_hostile_parameters() {
+        let frame = bloom_frame(4, 4, |_, _| [0.5, 0.5, 0.5, 1.]);
+        for post in [
+            json!({"threshold":2}),
+            json!({"strength":-1}),
+            json!({"strength":5}),
+            json!({"radius":65}),
+            json!({"radius":"16"}),
+            json!({"unknown":1}),
+        ] {
+            assert!(apply_frame_bloom(frame.clone(), &post, 4, 4).is_err(), "{post}");
+        }
     }
 
     #[test]

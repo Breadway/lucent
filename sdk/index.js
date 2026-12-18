@@ -15,6 +15,16 @@ export function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+function validateBloom(bloom) {
+  const fail = () => { throw Error("Invalid frame bloom parameters"); };
+  if (!bloom || typeof bloom !== "object" || Array.isArray(bloom)) fail();
+  if (Object.keys(bloom).some((k) => !["threshold", "strength", "radius"].includes(k))) fail();
+  const threshold = bloom.threshold ?? 0.75, strength = bloom.strength ?? 0.6, radius = bloom.radius ?? 16;
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 ||
+      !Number.isFinite(strength) || strength < 0 || strength > 4 ||
+      !Number.isFinite(radius) || radius < 0 || radius > 64) fail();
+  return { threshold, strength, radius };
+}
 export function defineFilm(film) {
   if (film.apiVersion && film.apiVersion !== API_VERSION)
     throw Error(
@@ -32,6 +42,12 @@ export function defineFilm(film) {
     ) throw Error("Invalid frame grain parameters");
     for (const scene of film.scenes || []) {
       scene.requires = [...new Set([...(scene.requires || []), "frame-grain"])];
+    }
+  }
+  if (film.bloom !== undefined) {
+    validateBloom(film.bloom);
+    for (const scene of film.scenes || []) {
+      scene.requires = [...new Set([...(scene.requires || []), "frame-bloom"])];
     }
   }
   let cursor = 0;
@@ -78,6 +94,8 @@ export function frameGraph(film, t, fps = 30) {
     // Grain is keyed by the output frame, not evaluation order or wall clock.
     // At 30 fps, frame 0 is time 0 and frame 1 is time 1/30.
     grain: film.grain ? { ...film.grain, frame: Math.floor(t * fps + 1e-9) } : undefined,
+    // Bloom is a frame post effect on the composited frame, before grain.
+    bloom: film.bloom !== undefined ? validateBloom(film.bloom) : undefined,
     children: film.scenes
       .filter((s) => t >= s.start && t < s.start + s.duration)
       .map((s) => ({

@@ -18,6 +18,7 @@ The engine preserves the originals through browser compatibility adapters. Film 
 | Portable typed scenes and dependencies                                     | New            | JS/TS SDK and versioned manifest                    |
 | Native tracked type (`letterSpacing` on direct text leaves)                | New            | native `text` leaf, `text-letter-spacing` feature   |
 | Seeded frame-level grain post effect                                         | New            | film `grain` schema, `frame-grain` feature          |
+| Frame bloom post effect (bright pass, blur, additive)                      | New            | film `bloom` schema, `frame-bloom` feature, docs/native-bloom.md |
 | Linear/radial gradient fills on rect/circle/path (linear-light or sRGB mix) | New            | `gradients` capability, docs/native-gradients.md    |
 | Per-leaf `blend`: `normal` and additive `lighter` (linear light)           | New            | `blend-lighter` capability, docs/native-blend.md    |
 | Per-leaf Gaussian `blur` on rect/circle/path leaves (phase 1 of LUCENT-18) | New            | `blur` capability, docs/native-blur.md              |

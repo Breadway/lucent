@@ -50,6 +50,9 @@ export class LinearCompositor {
       `void main(){vec3 l=texture(pixels,uv).rgb;vec3 s=mix(l*12.92,1.055*pow(max(l,vec3(0)),vec3(1.0/2.4))-.055,step(vec3(.0031308),l));color=vec4(s,1);}`,
     );
     this.grainProgram = program(`uniform sampler2D noiseTex;uniform float amount;uniform vec2 noiseSize;void main(){vec2 uvp=gl_FragCoord.xy/vec2(${width}.0,${height}.0);vec4 d=texture(pixels,uvp);float n=texture(noiseTex,(floor(vec2(uvp.x,1.0-uvp.y)*noiseSize)+.5)/noiseSize).r;vec3 o=mix(2.0*d.rgb*n,1.0-2.0*(1.0-d.rgb)*(1.0-n),step(vec3(.5),d.rgb));color=vec4(mix(d.rgb,o,amount),d.a);}`);
+    this.bloomDownProgram = program(`uniform float threshold;void main(){ivec2 size=textureSize(pixels,0);ivec2 base=ivec2(gl_FragCoord.xy)*4;vec3 acc=vec3(0);float count=0.;for(int dy=0;dy<4;dy++)for(int dx=0;dx<4;dx++){ivec2 coord=base+ivec2(dx,dy);if(coord.x>=size.x||coord.y>=size.y)continue;vec3 rgb=texelFetch(pixels,coord,0).rgb;float lum=dot(rgb,vec3(.2126,.7152,.0722));float t=clamp((lum-threshold)/max(1.-threshold,1e-6),0.,1.);float k=t*t*(3.-2.*t);if(threshold>=1.)k=lum>=1.?1.:0.;acc+=rgb*k;count+=1.;}color=vec4(count>0.?acc/count:vec3(0),1.);}`);
+    this.bloomBlurProgram = program(`uniform float weights[97];uniform int radius;uniform vec2 direction;void main(){ivec2 size=textureSize(pixels,0);ivec2 base=ivec2(gl_FragCoord.xy);vec3 acc=vec3(0);for(int i=-48;i<=48;i++){if(i<-radius||i>radius)continue;ivec2 coord=clamp(base+ivec2(direction)*i,ivec2(0),size-ivec2(1));acc+=texelFetch(pixels,coord,0).rgb*weights[i+48];}color=vec4(acc,1.);}`);
+    this.bloomAddProgram = program(`uniform sampler2D bloomTex;uniform float strength;void main(){vec4 c=texture(pixels,uv);color=vec4(c.rgb+texture(bloomTex,uv).rgb*strength,c.a);}`);
     function texture() {
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -171,6 +174,142 @@ export class LinearCompositor {
     gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.deleteTexture(noiseTexture); gl.deleteTexture(copy);
     // add()/finish() bind with the default unit; leave it selected.
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  bloom(bloom = {}) {
+    const fail = () => { throw Error("Invalid frame bloom parameters"); };
+    if (!bloom || typeof bloom !== "object" || Array.isArray(bloom)) fail();
+    if (Object.keys(bloom).some((k) => !["threshold", "strength", "radius"].includes(k))) fail();
+    const threshold = bloom.threshold ?? 0.75, strength = bloom.strength ?? 0.6, radius = bloom.radius ?? 16;
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 ||
+        !Number.isFinite(strength) || strength < 0 || strength > 4 ||
+        !Number.isFinite(radius) || radius < 0 || radius > 64) fail();
+    if (!strength) return;
+    const { width: w, height: h } = this, qw = Math.ceil(w / 4), qh = Math.ceil(h / 4);
+    const knee = (lum) => {
+      if (threshold >= 1) return lum >= 1 ? 1 : 0;
+      const t = Math.min(1, Math.max(0, (lum - threshold) / (1 - threshold)));
+      return t * t * (3 - 2 * t);
+    };
+    const sigma = radius / 4, rq = Math.ceil(3 * sigma);
+    const kernel = [];
+    {
+      let total = 0;
+      for (let i = -rq; i <= rq; i++) { const v = rq ? Math.exp(-(i * i) / (2 * sigma * sigma)) : 1; kernel.push(v); total += v; }
+      for (let i = 0; i < kernel.length; i++) kernel[i] /= total;
+    }
+    if (this.cpu) {
+      const src = this.values;
+      let small = new Float32Array(qw * qh * 3);
+      for (let by = 0; by < qh; by++) for (let bx = 0; bx < qw; bx++) {
+        const acc = [0, 0, 0]; let count = 0;
+        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) {
+          const x = bx * 4 + dx, y = by * 4 + dy;
+          if (x >= w || y >= h) continue;
+          const i = (y * w + x) * 3, rgb = [src[i], src[i + 1], src[i + 2]];
+          const k = knee(rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722);
+          for (let c = 0; c < 3; c++) acc[c] += rgb[c] * k;
+          count++;
+        }
+        if (count) { const o = (by * qw + bx) * 3; for (let c = 0; c < 3; c++) small[o + c] = acc[c] / count; }
+      }
+      const sample = (data, x, y) => {
+        const cx = Math.min(qw - 1, Math.max(0, x)), cy = Math.min(qh - 1, Math.max(0, y));
+        const o = (cy * qw + cx) * 3; return [data[o], data[o + 1], data[o + 2]];
+      };
+      const blurPass = (data, horizontal) => {
+        const out = new Float32Array(data.length);
+        for (let y = 0; y < qh; y++) for (let x = 0; x < qw; x++) {
+          const acc = [0, 0, 0];
+          for (let j = -rq; j <= rq; j++) {
+            const s = sample(data, horizontal ? x + j : x, horizontal ? y : y + j);
+            for (let c = 0; c < 3; c++) acc[c] += kernel[j + rq] * s[c];
+          }
+          out.set(acc, (y * qw + x) * 3);
+        }
+        return out;
+      };
+      small = blurPass(blurPass(small, true), false);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const qx = Math.min(qw - 1, Math.max(0, (x + 0.5) / 4 - 0.5));
+        const qy = Math.min(qh - 1, Math.max(0, (y + 0.5) / 4 - 0.5));
+        const x0 = Math.floor(qx), y0 = Math.floor(qy), fx = qx - x0, fy = qy - y0;
+        const i = (y * w + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          const v = (1 - fx) * (1 - fy) * sample(small, x0, y0)[c] + fx * (1 - fy) * sample(small, x0 + 1, y0)[c] +
+            (1 - fx) * fy * sample(small, x0, y0 + 1)[c] + fx * fy * sample(small, x0 + 1, y0 + 1)[c];
+          src[i + c] += v * strength;
+        }
+      }
+      return;
+    }
+    const gl = this.gl;
+    if (!this.bloomTexA || this.bloomW !== qw || this.bloomH !== qh) {
+      if (this.bloomTexA) { gl.deleteTexture(this.bloomTexA); gl.deleteTexture(this.bloomTexB); }
+      const make = () => {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, qw, qh, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        const f = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        return [t, f];
+      };
+      [this.bloomTexA, this.bloomFboA] = make();
+      [this.bloomTexB, this.bloomFboB] = make();
+      this.bloomW = qw; this.bloomH = qh;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    const copy = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, copy);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 0, 0, w, h, 0);
+    const weights = new Float32Array(97);
+    kernel.forEach((v, i) => { weights[i + 48 - rq] = v; });
+    const pass = (fbo, tex, program, setup) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.viewport(0, 0, qw, qh);
+      gl.useProgram(program);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(gl.getUniformLocation(program, "pixels"), 0);
+      setup();
+      gl.disable(gl.BLEND);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    pass(this.bloomFboA, copy, this.bloomDownProgram, () =>
+      gl.uniform1f(gl.getUniformLocation(this.bloomDownProgram, "threshold"), threshold));
+    const blurSetup = (dx, dy) => () => {
+      gl.uniform1fv(gl.getUniformLocation(this.bloomBlurProgram, "weights[0]"), weights);
+      gl.uniform1i(gl.getUniformLocation(this.bloomBlurProgram, "radius"), rq);
+      gl.uniform2f(gl.getUniformLocation(this.bloomBlurProgram, "direction"), dx, dy);
+    };
+    pass(this.bloomFboB, this.bloomTexA, this.bloomBlurProgram, blurSetup(1, 0));
+    pass(this.bloomFboA, this.bloomTexB, this.bloomBlurProgram, blurSetup(0, 1));
+    gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(this.bloomAddProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, copy);
+    gl.uniform1i(gl.getUniformLocation(this.bloomAddProgram, "pixels"), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
+    gl.uniform1i(gl.getUniformLocation(this.bloomAddProgram, "bloomTex"), 1);
+    gl.uniform1f(gl.getUniformLocation(this.bloomAddProgram, "strength"), strength);
+    gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, this.bloomTexA);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.deleteTexture(copy);
     gl.activeTexture(gl.TEXTURE0);
   }
   finish(context) {
