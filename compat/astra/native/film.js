@@ -17,7 +17,7 @@ export function createAstraFilm({
   const stage = new Stage(scenes, narration, opts);
   const common = {
     renderer: "portable",
-    requires: ["svg", "blur", "backdrop-blur"],
+    requires: ["svg", "blur", "backdrop-blur", "compositor-backdrop-blur"],
   };
   return defineFilm({
     seed: 0,
@@ -60,6 +60,11 @@ export function createAstraFilm({
                   backdropMarkup: part.backdropMarkup,
                   backdropBlur: part.backdropBlur,
                 }
+              : {}),
+            // Multi-part transition frames: the caption leaf blurs the
+            // composited target inside the box before drawing (LUCENT-47).
+            ...(part.compositorBackdropBlur
+              ? { compositorBackdropBlur: part.compositorBackdropBlur }
               : {}),
             grain: { seed: frame * 7919, ...GRAIN },
           }));

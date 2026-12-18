@@ -10,17 +10,21 @@ import { openNative } from "../src/native.mjs";
 const ENGINE = path.resolve(import.meta.dirname, "..");
 const NATIVE = { skip: !process.env.FILM_NATIVE, timeout: 600000 };
 
-// Leaf-local backdrop blur (LUCENT-42): an svg leaf rasterises its document,
-// blurs a rounded-rect crop of that raster, then rasterises backdropMarkup
-// over it. These checks pin the softening to the region, the rounded corner,
-// sigma 0 identity against the combined single document, and hostile input
-// rejection on the native path.
+// Backdrop blur on the native path: the leaf-local form (LUCENT-42, an svg
+// leaf rasterises its document, blurs a rounded-rect crop of that raster,
+// then rasterises backdropMarkup over it) and the compositor form
+// (LUCENT-47, a leaf blurs what earlier leaves composited into the target
+// inside the rect before drawing over it). These checks pin the softening to
+// the region, the rounded corner, sigma 0 identity, hostile rejection, and
+// (when LUCENT_BASE_BIN is supplied) byte identity of the leaf-local steady
+// path against the trunk binary.
 
 function filmDir(name, width, height, leaves, background = "#000000") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `lucent-backdrop-${name}-`));
   const flat = JSON.stringify(leaves);
   const requires = [
     ...(flat.includes('"backdropBlur"') ? ["backdrop-blur"] : []),
+    ...(flat.includes('"compositorBackdropBlur"') ? ["compositor-backdrop-blur"] : []),
     ...(flat.includes('"markup"') ? ["svg"] : []),
   ];
   fs.writeFileSync(
@@ -99,6 +103,70 @@ test("backdrop blur softens only inside the rounded region", NATIVE, async () =>
   assert.deepEqual(backed.at(17, 13), plain.at(17, 13), "backdrop leaked past the rounded corner");
 });
 
+test("compositor backdrop blur softens the earlier leaves inside the region only", NATIVE, async () => {
+  // Two leaves, as in a multi-part transition: the sharp edge lives in the
+  // first leaf, the caption-style fill in the second (tail) leaf. Only the
+  // compositor form can blur across that leaf boundary.
+  const plain = await renderNative("comp-plain", 64, 48, [
+    { type: "svg", markup: doc(64, 48, EDGE) },
+    { type: "svg", markup: doc(64, 48, FILL) },
+  ]);
+  const backed = await renderNative("comp-backed", 64, 48, [
+    { type: "svg", markup: doc(64, 48, EDGE) },
+    { type: "svg", markup: doc(64, 48, FILL), compositorBackdropBlur: REGION },
+  ]);
+  // Left of the edge inside the region: plain is black under the fill,
+  // backdrop lifts it with blurred white from across the edge.
+  const leftPlain = plain.at(29, 24)[0];
+  const leftBacked = backed.at(29, 24)[0];
+  assert.ok(leftBacked > leftPlain + 10, `left edge not softened: plain ${leftPlain} backed ${leftBacked}`);
+  // Right of the edge: blurred backdrop is darker than the sharp white.
+  const rightPlain = plain.at(34, 24)[0];
+  const rightBacked = backed.at(34, 24)[0];
+  assert.ok(rightBacked < rightPlain - 5 && rightBacked > 0, `right edge not softened: plain ${rightPlain} backed ${rightBacked}`);
+  // Outside the region the frame is unchanged.
+  assert.deepEqual(backed.at(32, 4), plain.at(32, 4), "backdrop leaked above the region");
+  assert.deepEqual(backed.at(32, 44), plain.at(32, 44), "backdrop leaked below the region");
+  assert.deepEqual(backed.at(4, 24), plain.at(4, 24), "backdrop leaked beside the region");
+  // Inside the bounding box but outside the rounded corner: unchanged.
+  assert.deepEqual(backed.at(17, 13), plain.at(17, 13), "backdrop leaked past the rounded corner");
+});
+
+test("compositor backdrop sigma 0 is an exact no-op", NATIVE, async () => {
+  const plain = await renderNative("comp-zero-plain", 64, 48, [
+    { type: "svg", markup: doc(64, 48, EDGE) },
+    { type: "svg", markup: doc(64, 48, FILL) },
+  ]);
+  const zero = await renderNative("comp-zero", 64, 48, [
+    { type: "svg", markup: doc(64, 48, EDGE) },
+    { type: "svg", markup: doc(64, 48, FILL), compositorBackdropBlur: { ...REGION, sigma: 0 } },
+  ]);
+  assert.ok(zero.png.equals(plain.png), "sigma 0 compositor backdrop changed pixels");
+});
+
+test("leaf-local steady path stays byte-identical to the trunk binary", NATIVE, async () => {
+  const leaves = [
+    {
+      type: "svg",
+      markup: doc(64, 48, EDGE),
+      backdropMarkup: doc(64, 48, FILL),
+      backdropBlur: REGION,
+    },
+  ];
+  const current = await renderNative("steady-now", 64, 48, leaves);
+  const base = process.env.LUCENT_BASE_BIN;
+  if (!base) return;
+  const prev = process.env.LUCENT_NATIVE_BIN;
+  process.env.LUCENT_NATIVE_BIN = base;
+  try {
+    const old = await renderNative("steady-base", 64, 48, leaves);
+    assert.ok(current.png.equals(old.png), "leaf-local steady render differs from trunk binary");
+  } finally {
+    if (prev === undefined) delete process.env.LUCENT_NATIVE_BIN;
+    else process.env.LUCENT_NATIVE_BIN = prev;
+  }
+});
+
 test("backdrop sigma 0 renders the combined document identically", NATIVE, async () => {
   const plain = await renderNative("zero-plain", 64, 48, [
     { type: "svg", markup: doc(64, 48, EDGE + FILL) },
@@ -136,6 +204,85 @@ test("hostile backdrop declarations are rejected before rendering", NATIVE, asyn
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: true, backdropBlur: REGION }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { ...REGION, bogus: 1 } }],
     [{ type: "svg", markup: doc(16, 16, EDGE), backdropMarkup: doc(16, 16, FILL), backdropBlur: { sigma: 3 } }],
+      // Compositor form (LUCENT-47): combined with the leaf-local pair, on a
+      // non-svg leaf, and hostile values under the same strict validation.
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          backdropMarkup: doc(16, 16, FILL),
+          backdropBlur: REGION,
+          compositorBackdropBlur: REGION,
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          backdropMarkup: doc(16, 16, FILL),
+          compositorBackdropBlur: REGION,
+        },
+      ],
+      [
+        {
+          type: "rect",
+          x: 0,
+          y: 0,
+          width: 8,
+          height: 8,
+          color: "#fff",
+          compositorBackdropBlur: REGION,
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { ...REGION, sigma: -1 },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { ...REGION, sigma: 129 },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { ...REGION, sigma: "3" },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { ...REGION, radius: "6" },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { ...REGION, bogus: 1 },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: { sigma: 3 },
+        },
+      ],
+      [
+        {
+          type: "svg",
+          markup: doc(16, 16, EDGE),
+          compositorBackdropBlur: true,
+        },
+      ],
   ];
   for (const leaves of bad) {
     const { root, p } = filmDir("hostile", 16, 16, leaves);

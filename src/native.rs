@@ -63,6 +63,46 @@ fn encode(v: f32) -> f32 {
  return vec4<f32>(encode(px.r), encode(px.g), encode(px.b), 1.0);
 }
 "#;
+/// Compositor backdrop writeback (LUCENT-47): mix the blurred crop (binding 1,
+/// premultiplied sRGB8 uploaded into the blit source texture) over the original
+/// target crop (binding 0, an Rgba16Float copy of the target region taken before
+/// the blur) by the rounded-rect coverage at each texel. Coverage zero returns
+/// the original texel exactly, so pixels outside the rounded rect are untouched
+/// bit for bit; the pass is scissored to the padded crop, so cost tracks the
+/// backdrop region, not the frame. All rect values are device px.
+const BACKDROP_SHADER: &str = r#"
+@group(0) @binding(0) var orig: texture_2d<f32>;
+@group(0) @binding(1) var blurred: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> params: Params;
+struct Params { origin_x: f32, origin_y: f32, rect_x: f32, rect_y: f32, rect_w: f32, rect_h: f32, radius: f32, _pad: f32 };
+struct Output { @builtin(position) position: vec4<f32> };
+@vertex fn vs(@builtin(vertex_index) id: u32) -> Output {
+ var p=array<vec2<f32>,3>(vec2(-1.,-1.),vec2(3.,-1.),vec2(-1.,3.));
+ var o: Output; o.position=vec4(p[id],0.,1.); return o;
+}
+fn to_linear(c: f32) -> f32 {
+ return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
+@fragment fn fs(in: Output)->@location(0) vec4<f32> {
+ let local = vec2<i32>(in.position.xy) - vec2<i32>(i32(params.origin_x), i32(params.origin_y));
+ let o = textureLoad(orig, local, 0);
+ let centre = vec2<f32>(params.rect_x + params.rect_w * 0.5, params.rect_y + params.rect_h * 0.5);
+ let bb = max(vec2<f32>(params.rect_w * 0.5, params.rect_h * 0.5) - vec2<f32>(params.radius), vec2<f32>(0.0));
+ let q = abs(in.position.xy + vec2<f32>(0.5) - centre) - bb;
+ let sdf = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - params.radius;
+ let cov = clamp(0.5 - sdf, 0.0, 1.0);
+ if (cov <= 0.0) { return o; }
+ let b = textureLoad(blurred, vec2<i32>(in.position.xy), 0);
+ var bl = vec4<f32>(0.0);
+ if (b.a > 0.0) {
+  let srgb = min(b.rgb / b.a, vec3<f32>(1.0));
+  let lin = vec3<f32>(to_linear(srgb.r), to_linear(srgb.g), to_linear(srgb.b));
+  bl = vec4<f32>(lin * b.a, b.a);
+ }
+ if (cov >= 1.0) { return bl; }
+ return mix(o, bl, cov);
+}
+"#;
 fn v(n: &Value, key: &str, default: f32) -> f32 {
     n[key].as_f64().map(|x| x as f32).unwrap_or(default)
 }
@@ -93,6 +133,31 @@ fn encoded(l: f32) -> f32 {
     } else {
         1.055 * l.powf(1. / 2.4) - 0.055
     }
+}
+/// Convert linear premultiplied f16 RGBA bytes (the working target's layout)
+/// to premultiplied sRGB8, the domain `blur_rgba8` and the leaf raster work
+/// in: unpremultiply in linear light, encode, re-premultiply by alpha. Alpha
+/// above 1 clamps to 1; colour above alpha (only reachable through additive
+/// leaves) clamps to fully saturated at that alpha, as the blit shader does.
+/// Fully transparent texels become all-zero, matching a cleared pixmap.
+fn linear_premult_to_srgb8(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for px in bytes.chunks_exact(8) {
+        let a = f16::from_le_bytes([px[6], px[7]]).to_f32().clamp(0., 1.);
+        let a8 = (a * 255.).round() as u8;
+        for c in 0..3 {
+            let lin = f16::from_le_bytes([px[c * 2], px[c * 2 + 1]]).to_f32();
+            let byte = if a <= 0. {
+                0
+            } else {
+                let straight = encoded((lin / a).clamp(0., 1.));
+                (straight * a * 255.).round().clamp(0., 255.) as u8
+            };
+            out.push(byte);
+        }
+        out.push(a8);
+    }
+    out
 }
 fn safe_asset(root: &Path, file: &str) -> Result<PathBuf> {
     let p = root.join(file).canonicalize()?;
@@ -290,24 +355,32 @@ fn blur_sigma(n: &Value) -> Result<Option<f32>> {
         }
     }
 }
-/// A `backdropBlur` declaration on an svg leaf: blur the leaf's own raster so
-/// far inside a rounded rect (the CSS `backdrop-filter` of a caption box drawn
-/// by a later `backdropMarkup` document in the same leaf). All values are in
-/// design px: `sigma` is the Gaussian standard deviation, `x`/`y`/`width`/
-/// `height` the rect, `radius` its corner radius (default 0). Zero sigma means
-/// no blur. Hostile values are rejected before any allocation.
+/// A backdrop blur declaration on an svg leaf, in one of two forms sharing
+/// this parameter shape and strict validation: `backdropBlur` blurs the leaf's
+/// own raster so far inside a rounded rect (the CSS `backdrop-filter` of a
+/// caption box drawn by a later `backdropMarkup` document in the same leaf,
+/// LUCENT-42), and `compositorBackdropBlur` blurs what earlier leaves already
+/// composited into the target inside the rect, before this leaf draws over it
+/// (LUCENT-47). All values are in design px: `sigma` is the Gaussian standard
+/// deviation, `x`/`y`/`width`/`height` the rect, `radius` its corner radius
+/// (default 0). Zero sigma means no blur. Hostile values are rejected before
+/// any allocation.
 struct BackdropParams {
     sigma: f32,
     rect: [f32; 4],
     radius: f32,
 }
 fn backdrop_params(n: &Value) -> Result<Option<BackdropParams>> {
-    match n.get("backdropBlur") {
+    backdrop_field_params(n, "backdropBlur")
+}
+fn backdrop_field_params(n: &Value, key: &str) -> Result<Option<BackdropParams>> {
+    let invalid = format!("Invalid {key} parameters");
+    match n.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => {
-            let obj = value.as_object().context("Invalid backdropBlur parameters")?;
+            let obj = value.as_object().context(invalid.clone())?;
             if obj.keys().any(|k| !["sigma", "x", "y", "width", "height", "radius"].contains(&k.as_str())) {
-                bail!("Invalid backdropBlur parameters");
+                bail!("{invalid}");
             }
             let num = |key: &str| obj.get(key).and_then(Value::as_f64);
             let (sigma, x, y, width, height) = (num("sigma"), num("x"), num("y"), num("width"), num("height"));
@@ -318,7 +391,7 @@ fn backdrop_params(n: &Value) -> Result<Option<BackdropParams>> {
                 None | Some(Value::Null) => 0.,
                 Some(value) => match value.as_f64() {
                     Some(r) => r,
-                    None => bail!("Invalid backdropBlur parameters"),
+                    None => bail!("{invalid}"),
                 },
             };
             let ok = |v: Option<f64>, lo: f64, hi: f64, exclusive_lo: bool| match v {
@@ -333,14 +406,14 @@ fn backdrop_params(n: &Value) -> Result<Option<BackdropParams>> {
                 || !radius.is_finite()
                 || !(0. ..=16384.).contains(&radius)
             {
-                bail!("Invalid backdropBlur parameters");
+                bail!("{invalid}");
             }
             // Same narrowing guard as blur_sigma: keep a positive f64 sigma
             // from collapsing to a silent zero in f32 (0 is allowed here only
             // when the author wrote 0).
             let sigma = sigma.unwrap();
             if sigma > 0. && (sigma as f32) == 0. {
-                bail!("Invalid backdropBlur parameters");
+                bail!("{invalid}");
             }
             Ok(Some(BackdropParams {
                 sigma: sigma as f32,
@@ -833,6 +906,13 @@ struct Gpu {
     lighter_pipeline: wgpu::RenderPipeline,
     /// Texture-only layout for film-shader effects.
     layout: wgpu::BindGroupLayout,
+    /// Masked writeback for the compositor backdrop pass (LUCENT-47): pipeline,
+    /// its two-texture-plus-uniform layout, the params buffer, and the reused
+    /// crop-sized copy of the target region.
+    backdrop_pipeline: wgpu::RenderPipeline,
+    backdrop_layout: wgpu::BindGroupLayout,
+    backdrop_params_buf: wgpu::Buffer,
+    backdrop_aux: Option<(u32, u32, wgpu::Texture)>,
     /// Upload texture plus per-leaf opacity for the composite blit.
     blit_layout: wgpu::BindGroupLayout,
     opacity: wgpu::Buffer,
@@ -975,6 +1055,88 @@ impl Gpu {
                     operation: wgpu::BlendOperation::Add,
                 },
             });
+            let backdrop_layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: None,
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let backdrop_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Compositor backdrop"),
+                source: wgpu::ShaderSource::Wgsl(BACKDROP_SHADER.into()),
+            });
+            let backdrop_pipeline_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: None,
+                    bind_group_layouts: &[&backdrop_layout],
+                    push_constant_ranges: &[],
+                });
+            let backdrop_pipeline =
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: Some(&backdrop_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &backdrop_module,
+                        entry_point: "vs",
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &backdrop_module,
+                        entry_point: "fs",
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: None,
+                });
+            if let Some(e) = block_on(device.pop_error_scope()) {
+                bail!("Compositor backdrop shader validation failed: {e}");
+            }
+            let backdrop_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 32,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: None,
                 source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()),
@@ -1069,13 +1231,17 @@ impl Gpu {
                 },
             );
             let hardware = !matches!(adapter_info.device_type, wgpu::DeviceType::Cpu);
-            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur","shadows","clip-feather","frame-post","backdrop-blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
+            let info = json!({"available":true,"apiVersion":"0.1.0","features":["groups","transforms","clipping","paths","text","text-letter-spacing","images","cameras","transitions","video","shader-wgsl","supersampling","motion-blur","svg","gradients","frame-grain","frame-bloom","blend-lighter","blur","shadows","clip-feather","frame-post","backdrop-blur","compositor-backdrop-blur"],"adapter":adapter_info.name,"driver":adapter_info.driver_info,"hardware":hardware,"maxDimensions":limits.max_texture_dimension_2d,"textureFormats":["rgba16float"],"workingBitDepth":16,"rasterization":"Rust tiny-skia/Cosmic Text; linear-light wgpu composition"});
             Ok(Self {
                 device,
                 queue,
                 pipeline,
                 lighter_pipeline,
                 layout,
+                backdrop_pipeline,
+                backdrop_layout,
+                backdrop_params_buf,
+                backdrop_aux: None,
                 blit_layout,
                 opacity,
                 post_pipeline,
@@ -1140,6 +1306,37 @@ impl Gpu {
         }
         self.blit(target, (width, height), region, opacity, blend)
     }
+    /// Ensure the reused full-frame Rgba8 upload texture (and its blit bind
+    /// group) exists at `w` x `h`. The compositor backdrop pass uploads its
+    /// blurred crop into the same texture.
+    fn ensure_source(&mut self, w: u32, h: u32) {
+        if matches!(&self.source, Some((sw, sh, ..)) if *sw == w && *sh == h) {
+            return;
+        }
+        let texture = self.texture(
+            w,
+            h,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &[],
+        );
+        let view = texture.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.blit_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.opacity.as_entire_binding(),
+                },
+            ],
+        });
+        self.source = Some((w, h, texture, bind));
+    }
     /// Upload staging and draw the fullscreen blit for `region`.
     fn blit(
         &mut self,
@@ -1156,31 +1353,7 @@ impl Gpu {
         op[..4].copy_from_slice(&opacity.to_le_bytes());
         self.queue.write_buffer(&self.opacity, 0, &op);
         let (w, h) = (width, height);
-        if !matches!(&self.source, Some((sw, sh, ..)) if *sw == w && *sh == h) {
-            let texture = self.texture(
-                w,
-                h,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                wgpu::TextureFormat::Rgba8Unorm,
-                &[],
-            );
-            let view = texture.create_view(&Default::default());
-            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.blit_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.opacity.as_entire_binding(),
-                    },
-                ],
-            });
-            self.source = Some((w, h, texture, bind));
-        }
+        self.ensure_source(w, h);
         let (_, _, source, bind) = self.source.as_ref().unwrap();
         self.queue.write_texture(
             wgpu::ImageCopyTexture {
@@ -1334,25 +1507,50 @@ impl Gpu {
     }
     fn read(&self, target: &wgpu::Texture, bpp: u32) -> Result<Vec<u8>> {
         let size = target.size();
-        let row = (size.width * bpp + 255) & !255;
+        self.read_region(target, (0, 0), (size.width, size.height), bpp)
+    }
+    /// Read back only the `size` region at `origin` of `target`, row padding
+    /// stripped. The queue is drained (poll Wait) before returning, as every
+    /// readback here is a hard synchronisation point anyway.
+    fn read_region(
+        &self,
+        target: &wgpu::Texture,
+        origin: (u32, u32),
+        size: (u32, u32),
+        bpp: u32,
+    ) -> Result<Vec<u8>> {
+        let row = (size.0 * bpp + 255) & !255;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: (row * size.height) as u64,
+            size: (row * size.1) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut commands = self.device.create_command_encoder(&Default::default());
         commands.copy_texture_to_buffer(
-            target.as_image_copy(),
+            wgpu::ImageCopyTexture {
+                texture: target,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: origin.0,
+                    y: origin.1,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
             wgpu::ImageCopyBuffer {
                 buffer: &buffer,
                 layout: wgpu::ImageDataLayout {
                     offset: 0,
                     bytes_per_row: Some(row),
-                    rows_per_image: Some(size.height),
+                    rows_per_image: Some(size.1),
                 },
             },
-            size,
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
         );
         self.queue.submit(Some(commands.finish()));
         let (tx, rx) = mpsc::channel();
@@ -1362,13 +1560,210 @@ impl Gpu {
         self.device.poll(wgpu::Maintain::Wait);
         rx.recv()??;
         let bytes = buffer.slice(..).get_mapped_range();
-        let mut out = Vec::with_capacity((size.width * size.height * bpp) as usize);
+        let mut out = Vec::with_capacity((size.0 * size.1 * bpp) as usize);
         for line in bytes.chunks_exact(row as usize) {
-            out.extend_from_slice(&line[..(size.width * bpp) as usize]);
+            out.extend_from_slice(&line[..(size.0 * bpp) as usize]);
         }
         drop(bytes);
         buffer.unmap();
         Ok(out)
+    }
+    /// Between-leaves backdrop blur (LUCENT-47): blur, in place on `target`,
+    /// the rounded rect `rect` (x, y, width, height in device px) of whatever
+    /// earlier leaves have composited so far, at Gaussian `sigma` (device px).
+    /// Bounded by the region: the padded crop (rect plus kernel radius) is
+    /// copied to a scratch texture, read back, converted to premultiplied
+    /// sRGB8, blurred with the same `blur_backdrop_region` kernel the
+    /// leaf-local form uses, uploaded, and mixed back over the target by the
+    /// rounded-rect coverage in a scissored pass. Texels outside the rounded
+    /// rect keep their exact f16 values (coverage zero copies the scratch
+    /// texel); a sigma under 0.4 device px is an exact no-op, matching the
+    /// leaf-local early return. Values above 1.0 in linear light (only
+    /// reachable through additive leaves) clamp in the 8-bit crop, the same
+    /// domain the leaf-local form works in.
+    fn blur_target_region(
+        &mut self,
+        target: &wgpu::Texture,
+        rect: [f32; 4],
+        radius: f32,
+        sigma: f32,
+    ) -> Result<()> {
+        let size = target.size();
+        let (w, h) = (size.width, size.height);
+        if !(sigma >= 0.4) || w == 0 || h == 0 {
+            return Ok(());
+        }
+        // Region bbox clamped to the target, mirroring blur_backdrop_region.
+        let whole = |v: f32| v.clamp(-1e9, 1e9);
+        let rx0 = (whole(rect[0]).floor() as i64).clamp(0, w as i64);
+        let ry0 = (whole(rect[1]).floor() as i64).clamp(0, h as i64);
+        let rx1 = (whole(rect[0] + rect[2]).ceil() as i64).clamp(0, w as i64);
+        let ry1 = (whole(rect[1] + rect[3]).ceil() as i64).clamp(0, h as i64);
+        if rx1 <= rx0 || ry1 <= ry0 {
+            return Ok(());
+        }
+        let pad = (3. * sigma).ceil() as i64 + 2;
+        let cx0 = (rx0 - pad).max(0);
+        let cy0 = (ry0 - pad).max(0);
+        let cx1 = (rx1 + pad).min(w as i64);
+        let cy1 = (ry1 + pad).min(h as i64);
+        let (cw, ch) = ((cx1 - cx0) as u32, (cy1 - cy0) as u32);
+        // Copy the crop aside so the writeback can sample the original while
+        // rendering into the target.
+        if !matches!(&self.backdrop_aux, Some((aw, ah, _)) if *aw == cw && *ah == ch) {
+            self.backdrop_aux = Some((
+                cw,
+                ch,
+                self.texture(
+                    cw,
+                    ch,
+                    wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    wgpu::TextureFormat::Rgba16Float,
+                    &[],
+                ),
+            ));
+        }
+        let mut commands = self.device.create_command_encoder(&Default::default());
+        commands.copy_texture_to_texture(
+            wgpu::ImageCopyTexture {
+                texture: target,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: cx0 as u32,
+                    y: cy0 as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyTexture {
+                texture: &self.backdrop_aux.as_ref().unwrap().2,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: cw,
+                height: ch,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(commands.finish()));
+        // Readback drains the queue (poll Wait inside), so the periodic sync
+        // counter starts fresh from here.
+        let f16bytes = {
+            let aux = &self.backdrop_aux.as_ref().unwrap().2;
+            self.read_region(aux, (0, 0), (cw, ch), 8)?
+        };
+        self.pending = 0;
+        let mut crop = linear_premult_to_srgb8(&f16bytes);
+        svg::blur_backdrop_region(
+            &mut crop,
+            cw,
+            ch,
+            sigma,
+            [rect[0] - cx0 as f32, rect[1] - cy0 as f32, rect[2], rect[3]],
+            radius,
+        );
+        // Upload the blurred crop into the shared source texture at its
+        // frame position, then mix it back masked by the rounded rect.
+        self.ensure_source(w, h);
+        self.queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &self.source.as_ref().unwrap().2,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: cx0 as u32,
+                    y: cy0 as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &crop,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(cw * 4),
+                rows_per_image: Some(ch),
+            },
+            wgpu::Extent3d {
+                width: cw,
+                height: ch,
+                depth_or_array_layers: 1,
+            },
+        );
+        let mut params = [0u8; 32];
+        for (i, value) in [
+            cx0 as f32, cy0 as f32, rect[0], rect[1], rect[2], rect[3], radius,
+        ]
+        .iter()
+        .enumerate()
+        {
+            params[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.backdrop_params_buf, 0, &params);
+        let aux_view = self
+            .backdrop_aux
+            .as_ref()
+            .unwrap()
+            .2
+            .create_view(&Default::default());
+        let source_view = self
+            .source
+            .as_ref()
+            .unwrap()
+            .2
+            .create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.backdrop_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&aux_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.backdrop_params_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let target_view = target.create_view(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_scissor_rect(cx0 as u32, cy0 as u32, cw, ch);
+            pass.set_pipeline(&self.backdrop_pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        self.pending += 1;
+        if self.pending >= SYNC_EVERY {
+            self.pending = 0;
+            let t = Instant::now();
+            self.device.poll(wgpu::Maintain::Wait);
+            self.gpu_wait += t.elapsed();
+        }
+        Ok(())
     }
     /// Present the linear f16 `target` as sRGB8 through the exact transfer
     /// table, returning display bytes with no CPU conversion.
@@ -1665,6 +2060,13 @@ impl Renderer {
         if backdrop.is_some() == n["backdropMarkup"].is_null() {
             bail!("backdropBlur and backdropMarkup must be set together on an svg leaf");
         }
+        if !n["compositorBackdropBlur"].is_null() && kind != "svg" {
+            bail!("compositorBackdropBlur applies to svg leaves only; a {kind} node cannot set it");
+        }
+        let compositor_backdrop = backdrop_field_params(n, "compositorBackdropBlur")?;
+        if compositor_backdrop.is_some() && (backdrop.is_some() || !n["backdropMarkup"].is_null()) {
+            bail!("compositorBackdropBlur cannot be combined with backdropBlur or backdropMarkup on an svg leaf");
+        }
         let blur = blur_sigma(n)?;
         let shadow = shadow_params(n)?;
         if !["group", "camera"].contains(&kind) {
@@ -1720,6 +2122,36 @@ impl Renderer {
                     }
                     _ => None,
                 };
+                // Compositor backdrop (LUCENT-47): same parameter validation
+                // and device-space conversion as the leaf-local form, but the
+                // blur runs on the target (everything earlier leaves drew)
+                // just before this leaf composites over it, below.
+                let compositor = match &compositor_backdrop {
+                    Some(params) => {
+                        if transform.kx != 0.
+                            || transform.ky != 0.
+                            || transform.sx <= 0.
+                            || transform.sy <= 0.
+                        {
+                            bail!("compositorBackdropBlur needs an axis-aligned transform with positive scale");
+                        }
+                        if params.sigma * max_scale(transform) > MAX_BLUR_SIGMA {
+                            bail!("compositorBackdropBlur sigma exceeds the {MAX_BLUR_SIGMA}px device limit");
+                        }
+                        let region = [
+                            params.rect[0] * transform.sx + transform.tx,
+                            params.rect[1] * transform.sy + transform.ty,
+                            params.rect[2] * transform.sx,
+                            params.rect[3] * transform.sy,
+                        ];
+                        Some((
+                            region,
+                            params.radius * max_scale(transform),
+                            params.sigma * max_scale(transform),
+                        ))
+                    }
+                    None => None,
+                };
                 let pixels = self.svg.render(
                     markup,
                     ts,
@@ -1730,6 +2162,11 @@ impl Renderer {
                     backdrop.as_ref().map(|(m, b)| (*m, b)),
                 )?;
                 self.prof.add("svg-render", t_svg);
+                if let Some((region, radius, sigma)) = compositor {
+                    let t_backdrop = Instant::now();
+                    self.gpu.blur_target_region(target, region, radius, sigma)?;
+                    self.prof.add("compositor-backdrop", t_backdrop);
+                }
                 let t_composite = Instant::now();
                 self.gpu.composite(
                     target,
@@ -2965,6 +3402,74 @@ mod tests {
             line_width(&mut fonts, &plain),
             line_width(&mut fonts, &zero)
         );
+    }
+
+    #[test]
+    fn linear_premult_conversion_matches_srgb8_domain() {
+        // Opaque white/black, a mid linear grey at full alpha (encoded 0.25 is
+        // about 137/255), a half-alpha white (premultiplied: rgb bytes equal
+        // the alpha byte), and a fully transparent texel with stray colour.
+        let px = |rgba: [f32; 4]| {
+            let mut out = Vec::new();
+            for v in rgba {
+                out.extend_from_slice(&f16::from_f32(v).to_le_bytes());
+            }
+            out
+        };
+        let mut bytes = Vec::new();
+        for p in [
+            [1., 1., 1., 1.],
+            [0., 0., 0., 1.],
+            [0.25, 0.25, 0.25, 1.],
+            [0.5, 0.5, 0.5, 0.5],
+            [0.75, 0., 0., 0.],
+        ] {
+            bytes.extend(px(p));
+        }
+        let out = linear_premult_to_srgb8(&bytes);
+        let get = |i: usize| &out[i * 4..i * 4 + 4];
+        assert_eq!(get(0), &[255, 255, 255, 255]);
+        assert_eq!(get(1), &[0, 0, 0, 255]);
+        assert!(
+            get(2)[0] > 130 && get(2)[0] < 145,
+            "encoded grey {:?}",
+            get(2)
+        );
+        assert!(
+            get(3).iter().all(|v| *v >= 127 && *v <= 128),
+            "{:?}",
+            get(3)
+        );
+        assert_eq!(get(4), &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn compositor_backdrop_params_share_strict_validation() {
+        let good = json!({"compositorBackdropBlur": {"sigma": 3, "x": 1, "y": 2, "width": 30, "height": 20, "radius": 6}});
+        assert!(backdrop_field_params(&good, "compositorBackdropBlur")
+            .unwrap()
+            .is_some());
+        for bad in [
+            json!({"compositorBackdropBlur": {"sigma": "3", "x": 1, "y": 2, "width": 30, "height": 20}}),
+            json!({"compositorBackdropBlur": {"sigma": 3, "x": 1, "y": 2, "width": 30, "height": 20, "radius": "6"}}),
+            json!({"compositorBackdropBlur": {"sigma": 3, "x": 1, "y": 2, "width": 30, "height": 20, "bogus": 1}}),
+            json!({"compositorBackdropBlur": {"sigma": 3}}),
+            json!({"compositorBackdropBlur": {"sigma": -1, "x": 1, "y": 2, "width": 30, "height": 20}}),
+            json!({"compositorBackdropBlur": 3}),
+        ] {
+            let err = match backdrop_field_params(&bad, "compositorBackdropBlur") {
+                Ok(_) => panic!("accepted hostile compositorBackdropBlur {bad}"),
+                Err(e) => e,
+            };
+            assert!(err.to_string().contains("compositorBackdropBlur"), "{err}");
+        }
+        assert!(backdrop_field_params(&json!({}), "compositorBackdropBlur")
+            .unwrap()
+            .is_none());
+        let null = json!({"compositorBackdropBlur": null});
+        assert!(backdrop_field_params(&null, "compositorBackdropBlur")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
