@@ -200,10 +200,15 @@ export class Stage {
    * blurs just that crop of its own raster, then draws the caption document
    * over it, which is the browser caption box's `backdrop-filter: blur(10px)`
    * without a second full-frame render. In the multi-part transition form the
-   * caption rides in the tail document with no backdrop blur: the backdrop
-   * there lives in earlier leaves the tail raster cannot see, and blurring it
-   * wants a compositor pass between leaves, which the native renderer does
-   * not have.
+   * tail leaf carries `compositorBackdropBlur` (the same rect and sigma,
+   * LUCENT-47) so the native renderer blurs what earlier leaves (background
+   * and scenes) composited into its target inside the box before the tail
+   * leaf draws over it. The tail stays one leaf on purpose: splitting
+   * `tailPre` into its own leaf would move the vignette's blending against
+   * the sweep and HUD from raster space to linear composite space and change
+   * pixels far outside the caption box, so the sweep drawn inside that same
+   * leaf is not itself part of the blurred backdrop (the HUD never overlaps
+   * the box; the sweep residual is documented in docs/svg-node.md).
    */
   seekParts(T, frame = Math.round(T * FPS)) {
     const parts = this._frame(T, frame);
@@ -223,13 +228,18 @@ export class Stage {
         },
       ];
     }
+    const tail = { markup: doc(parts.tail), blur: 0 };
+    // Caption present: the tail leaf blurs the composited background and
+    // scene leaves inside the box before it draws (LUCENT-47, see above for
+    // why the tail is not split around the caption).
+    if (parts.caption) tail.compositorBackdropBlur = parts.caption.backdrop;
     return [
       { markup: doc(parts.background), blur: 0 },
       ...parts.scenes.map((s) => ({
         markup: doc(`${s.open}>${s.inner}</g>`),
         blur: s.blur,
       })),
-      { markup: doc(parts.tail), blur: 0 },
+      tail,
     ];
   }
 
@@ -565,7 +575,10 @@ export class Stage {
     // 152ms at 1080p) for an effect diluted by the box's 0.74 fill opacity.
     // Instead seekParts() reports this box as the leaf's backdropBlur rect
     // and the native renderer blurs that crop of its own raster before
-    // drawing this caption document over it. See docs/svg-node.md.
+    // drawing this caption document over it (steady frames, LUCENT-42). On
+    // multi-part transition frames the same rect arrives as the caption
+    // leaf's compositorBackdropBlur and the renderer blurs the composited
+    // target instead (LUCENT-47). See docs/svg-node.md.
     o.push(
       `<g clip-path="url(#capcut)"><path d="${rr(bx, by + 14, boxW, boxH, 18)}" fill="#000" fill-opacity=".5" filter="url(#capshadow)"/></g>`,
     );

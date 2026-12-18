@@ -26,6 +26,7 @@ The engine preserves the originals through browser compatibility adapters. Film 
 | Per-leaf drop `shadow` on rect/circle/path leaves (phase 2 of LUCENT-18)   | New            | `shadows` capability, docs/native-blur.md           |
 | Feathered clip masks via `clipFeather` (phase 2 of LUCENT-18)              | New            | `clip-feather` capability, docs/native-blur.md      |
 | Leaf-local backdrop blur on svg leaves (`backdropMarkup`/`backdropBlur`, LUCENT-42) | New      | `backdrop-blur` capability, docs/svg-node.md        |
+| Compositor backdrop blur on svg leaves (`compositorBackdropBlur`, LUCENT-47) | New | `compositor-backdrop-blur` capability, docs/svg-node.md |
 | Colour-managed multi-deliverable export                                    | New            | Rust frame boundary and FFmpeg conversion           |
 | Quotas, key pools and durable TTS caching                                  | New            | film-linked scripts, SQLite ledger                  |
 

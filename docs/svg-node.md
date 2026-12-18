@@ -30,9 +30,22 @@ transform, and blends the result like any other leaf. Declare `requires: ["svg"]
   rasterised, the rounded rect is blurred in place from a region-sized crop of that
   raster, and then `backdropMarkup` is rasterised over it into the same surface.
   The transform must be axis-aligned with positive scale. This only sees the leaf's
-  own frame-so-far: a backdrop spanning earlier leaves wants a compositor pass
-  between leaves, which the native renderer does not have (the Astra stage's
-  transition parts are that case, below).
+  own frame-so-far.
+- `compositorBackdropBlur: {sigma, x, y, width, height, radius}` (design px, needs
+  the `compositor-backdrop-blur` capability; svg leaves only, same axis-aligned
+  transform rule and the same strict parameter validation, and it cannot combine
+  with `backdropBlur`/`backdropMarkup`) blurs what earlier leaves have already
+  composited into the render target inside the rounded rect, just before this
+  leaf draws over it (LUCENT-47). The pass is bounded by the region: the padded
+  crop is copied off the target, converted to premultiplied sRGB8, blurred with
+  the same kernel as the leaf-local form, and mixed back by rounded-rect
+  coverage, so texels outside the rect keep their exact values and a sigma of 0
+  is an exact no-op. Linear values above 1.0 (only reachable through additive
+  leaves) clamp in the 8-bit crop, the domain the leaf-local form works in. The
+  leaf's own opacity/blend apply to its markup over the blurred backdrop, as in
+  the leaf-local form; enclosing clip masks are not applied, matching svg leaves
+  generally. Content drawn by the same leaf (its own markup before the caption)
+  is not part of the backdrop: see the transition residual below.
 - Clip masks from enclosing groups are not applied to the document. Group opacity is.
 - A filter's default region is the content bounding box +10%, which resvg clamps to five frames.
   Give large blurs `filterUnits="userSpaceOnUse"` and a frame-sized region.
@@ -78,8 +91,8 @@ transitions and chapter cards is applied by the native svg-leaf pass (see above)
 transition frames at 1080p dropped from a 359 ms median (648 ms on a chapter card) to 174 ms
 (150 ms), with steady frames unchanged at about 124 ms.
 
-Known remaining parity residuals (LUCENT-10, narrowed by LUCENT-42 and
-LUCENT-41). The caption box's `backdrop-filter: blur(10px)` is applied on
+Known remaining parity residuals (LUCENT-10, narrowed by LUCENT-42, LUCENT-47
+and LUCENT-41). The caption box's `backdrop-filter: blur(10px)` is applied on
 single-document (steady) frames (LUCENT-42): `seekParts` reports the caption
 as a second document with the box rect, and the svg leaf blurs that crop of
 its own raster before drawing the caption over it. The earlier in-document
@@ -88,10 +101,28 @@ emulation (drawing the frame-so-far again inside the markup) was measured at
 0.74 fill opacity. The crop blur instead measured unchanged on steady
 captioned frames at 1080p (median 125.6 ms before, 124.9 ms and 125.8 ms
 after over 24 captures, recorded on PR 44; `tests/backdrop-blur.test.mjs`
-asserts softening, identity and rejection, not timing). The remaining
-backdrop residual is transition frames: there the caption rides in a tail
-leaf behind scene leaves, so its backdrop lives in earlier leaves and wants
-a compositor pass between leaves, which the native renderer does not have.
+asserts softening, identity and rejection, not timing). On multi-part
+transition frames the tail leaf now carries `compositorBackdropBlur` with
+the same rect (LUCENT-47): the renderer blurs the composited background and
+scene leaves inside the box before the tail draws. Measured on edu-native
+at 1080p against a trunk binary built from 548ff387: eight steady captioned
+frames are byte-identical before and after (the pass never runs on steady
+frames), and four transition frames with captions differ only inside the
+caption box (zero differing pixels outside each box; inside-box mean
+max-channel difference about 1.0 level, diluted by the 0.74 fill, maxima
+30 to 102 at glyph edges). The profiler puts the pass itself at 5 to 13 ms
+per captioned transition frame at 1080p on a loaded host; paired
+whole-capture medians under that load (trunk 227 ms steady / 218 ms
+transition, new 243 ms / 249 ms, 24 captures each set) are within the
+run-to-run noise a load average of 17 to 41 produced on this host, against
+the recorded unloaded trunk median of 125.6 ms from PR 44. The remaining
+backdrop residual is narrow: the transition sweep is drawn by the same tail
+leaf as the caption, over the blurred backdrop, so where the streak crosses
+the box its own contribution is not blurred into the backdrop as the
+browser blurs it. Keeping the tail as one leaf is deliberate: splitting the
+sweep and HUD into their own leaf moved the vignette's blending against
+them from raster space to linear composite space and changed pixels across
+the top of the frame. The HUD itself never overlaps the caption box.
 Caption wrapping uses an empirical 1/64px rounding model (words to nearest,
 spaces up) fitted on two boundary cases. The model was validated against
 Chrome over the full edu-native caption corpus (LUCENT-41): 326 captions,
@@ -116,8 +147,8 @@ identical native and browser timelines (83 scenes, 2958.43 s), a median per-scen
 absolute error of 3.35/255 against the browser, worst scene c7_pointer at 4.71/255, and no
 scene over threshold. A full-film render (88,753 frames at 30 fps) has not been run; at the
 measured per-frame costs it is a multi-hour export, not a porting gap. The remaining known
-parity residuals are the LUCENT-10 caption wrap edge cases and the caption backdrop
-blur on multi-part transition frames described above.
+parity residuals are the LUCENT-10 caption wrap edge cases and the transition
+sweep's unblurred contribution to the caption backdrop described above.
 
 ## Debugging aids
 

@@ -477,8 +477,10 @@ fn box_widths(sigma: f32) -> [i64; 3] {
 /// kernel radius is extracted and blurred with `blur_rgba8`, so the cost is
 /// proportional to the region, not the frame, and pixels outside the rounded
 /// rect keep their original values exactly. The rect edge is antialiased over
-/// one device px, matching a CSS border-radius clip.
-fn blur_backdrop_region(
+/// one device px, matching a CSS border-radius clip. The compositor backdrop
+/// pass (LUCENT-47) reuses this on a crop read back from the GPU target, in
+/// crop-local coordinates, so both forms share one kernel and edge rule.
+pub(crate) fn blur_backdrop_region(
     data: &mut [u8],
     width: u32,
     height: u32,

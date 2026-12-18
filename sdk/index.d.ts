@@ -211,12 +211,41 @@ export function video(
   height: number,
   props?: Record<string, unknown>,
 ): Node;
+/** Rounded-rect backdrop blur region in design px (`radius` defaults to 0). */
+export interface BackdropBlurParams {
+  sigma: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius?: number;
+}
 export function svg(
   markup: string,
   props?: {
-    grain?: { seed: number; opacity?: number; width?: number; height?: number; frame?: number };
+    grain?: {
+      seed: number;
+      opacity?: number;
+      width?: number;
+      height?: number;
+      frame?: number;
+    };
     /** Gaussian blur sigma in design px (0 to 128), applied to the rasterised document. Needs the "blur" capability. */
     blur?: number;
+    /**
+     * Leaf-local backdrop blur (needs "backdrop-blur"): blur this leaf's own
+     * raster inside the rect, then draw `backdropMarkup` over it. Must be set
+     * together with `backdropMarkup`, on svg leaves only.
+     */
+    backdropBlur?: BackdropBlurParams;
+    backdropMarkup?: string;
+    /**
+     * Compositor backdrop blur (needs "compositor-backdrop-blur"): blur what
+     * earlier leaves composited into the target inside the rect, just before
+     * this leaf draws over it. Svg leaves only; cannot combine with
+     * `backdropBlur`/`backdropMarkup`.
+     */
+    compositorBackdropBlur?: BackdropBlurParams;
     [key: string]: unknown;
   },
 ): Node;

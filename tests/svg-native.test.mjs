@@ -294,6 +294,63 @@ test("stage seekParts splits a steady caption into the backdrop document", () =>
   assert.equal(bare.seekParts(5)[0].backdropMarkup, undefined);
 });
 
+test("stage seekParts puts the compositor backdrop on the transition tail leaf", () => {
+  installDocument();
+  globalThis.__measure_text = (text) => text.length * 10;
+  globalThis.__has_glyph = () => false;
+  const scene = (id, caps) => ({
+    id,
+    dur: 10,
+    caps,
+    build(root) {
+      const el = document.createElementNS("", "text");
+      el.setAttribute("x", 10);
+      el.setAttribute("y", 20);
+      el.textContent = id;
+      root.appendChild(el);
+      return {};
+    },
+    update() {},
+  });
+  // Mid-transition (t=9.7 of a 0.8s overlap starting at 9.2) with the incoming
+  // scene's caption already showing: background, both blurred scenes, and the
+  // joined tail leaf (sweep, caption, vignette) carrying the compositor
+  // backdrop rect so the renderer blurs the background and scene leaves
+  // inside the box before the tail draws (LUCENT-47). The tail stays joined:
+  // splitting it would change vignette blending outside the box.
+  const stage = new Stage([
+    scene("one", []),
+    scene("two", [[0.2, "hello caption"]]),
+  ]);
+  const parts = stage.seekParts(9.7);
+  assert.equal(parts.length, 4);
+  assert.ok(parts[1].blur > 0.2 && parts[2].blur > 0.2, "both scenes blurred");
+  const tail = parts[3];
+  assert.match(tail.markup, /sweepg/, "tail carries the sweep");
+  assert.match(tail.markup, />hello<\/text>/);
+  assert.match(tail.markup, />caption<\/text>/);
+  assert.match(tail.markup, /vignette/, "tail carries the vignette");
+  assert.equal(tail.backdropMarkup, undefined);
+  assert.equal(tail.compositorBackdropBlur.sigma, 10);
+  assert.equal(tail.compositorBackdropBlur.radius, 18);
+  assert.ok(
+    tail.compositorBackdropBlur.width > 0 &&
+      tail.compositorBackdropBlur.height > 0,
+  );
+  // No caption mid-transition: the joined tail leaf is unchanged.
+  const bare = new Stage([scene("one", []), scene("two", [])]);
+  const bareParts = bare.seekParts(9.7);
+  assert.equal(bareParts.length, 4);
+  assert.equal(bareParts[3].compositorBackdropBlur, undefined);
+  assert.doesNotMatch(bareParts[3].markup, />hello<\/text>/);
+  // Steady captioned frames keep the leaf-local form (LUCENT-42), never the
+  // compositor one: single document split as before.
+  const steady = stage.seekParts(15);
+  assert.equal(steady.length, 1);
+  assert.ok(steady[0].backdropMarkup);
+  assert.equal(steady[0].compositorBackdropBlur, undefined);
+});
+
 test(
   "inspect --backend native reports a scenegraph film without a browser",
   { skip: !process.env.FILM_NATIVE, timeout: 180000 },
