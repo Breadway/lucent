@@ -47,3 +47,9 @@ bench --json reports complete export time, steady-state FPS, render factor, stag
 - ../breadway-film-projects contains Breadway films, assets, fonts, data and player resources.
 
 Original source repositories remain intact. The migrated film folders hold their own manifests and use Lucent compatibility code from outside the film projects.
+
+## License
+
+The project is licensed under the MIT License; see [LICENSE](LICENSE).
+
+Third-party components and their licences are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
